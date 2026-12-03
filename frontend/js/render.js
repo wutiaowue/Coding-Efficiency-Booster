@@ -135,14 +135,14 @@ export function renderBanner(system, sessions, currentSessionId) {
 
 export function renderInputCard({ session, system, submitting, error }) {
   const draft = session?.draft || { repo_url: "", requirement: "" };
-  const envOk =
-    system &&
-    system.docker?.status === "available" &&
-    system.deepseek?.status === "configured";
-  const warning =
-    system && !envOk
-      ? `<span class="env-warning">当前环境不可用：${system.docker?.status !== "available" ? "Docker 不可用；" : ""}${system.deepseek?.status !== "configured" ? "DeepSeek 未配置；" : ""}启动任务会被拒绝。</span>`
-      : "";
+  const deepseekOk = system?.deepseek?.status === "configured";
+  const dockerOk = system?.docker?.status === "available";
+  let warning = "";
+  if (system && !deepseekOk) {
+    warning = `<span class="env-warning">DeepSeek 未配置，启动任务会被拒绝。</span>`;
+  } else if (system && !dockerOk) {
+    warning = `<span class="env-warning">Docker 不可用：代码修改任务将在验证阶段失败；只读审查仍可运行。</span>`;
+  }
   const title = session ? `在「${escapeHtml(short(session.title, 24))}」中发起任务` : "开始一个新任务";
   const subtitle = session
     ? "提交新的仓库与需求，将在当前会话中生成一个独立任务；任务之间不自动继承上下文。"

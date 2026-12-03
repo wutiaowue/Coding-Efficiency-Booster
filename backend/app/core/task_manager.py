@@ -81,7 +81,7 @@ class TaskManager:
             session = self._store.requireSession(sessionId)
             self._assertNoRunningTask()
             self._assertSessionQuota(session)
-            await self._assertEnvironment()
+            await self._assertModelConfigured()
             task = self._buildTask(sessionId, normalizedUrl, requirement)
             await self._store.addTask(sessionId, task)
             task.asyncio_task = asyncio.create_task(self._runTaskSafely(task))
@@ -99,7 +99,7 @@ class TaskManager:
             session = self._store.requireSession(source.session_id)
             self._assertNoRunningTask()
             self._assertSessionQuota(session)
-            await self._assertEnvironment()
+            await self._assertModelConfigured()
             task = self._buildTask(session.id, source.repo_url, source.requirement)
             await self._store.addTask(session.id, task)
             task.asyncio_task = asyncio.create_task(self._runTaskSafely(task))
@@ -189,12 +189,11 @@ class TaskManager:
                 {"session_id": session.id, "limit": limit},
             )
 
-    async def _assertEnvironment(self) -> None:
+    async def _assertModelConfigured(self) -> None:
         states = await self._preflight.check()
-        dockerStatus = str(states["docker"]["status"])
         deepseekStatus = str(states["deepseek"]["status"])
-        if dockerStatus != "available" or deepseekStatus != "configured":
-            raise environmentUnavailable(dockerStatus, deepseekStatus)
+        if deepseekStatus != "configured":
+            raise environmentUnavailable(str(states["docker"]["status"]), deepseekStatus)
 
     def _buildTask(self, sessionId: str, repoUrl: str, requirement: str) -> TaskRecord:
         return TaskRecord(

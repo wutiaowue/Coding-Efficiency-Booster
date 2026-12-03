@@ -97,13 +97,13 @@ def test_create_task_rejects_invalid_repo(client, keyFactory):
     assert response.json()["code"] == "VALIDATION_ERROR"
 
 
-def test_create_task_environment_unavailable(client, keyFactory):
+def test_create_task_missing_deepseek_returns_503(client, keyFactory):
     runtime = client.app.state.runtime
 
     async def fakeCheck():
         return {
             "docker": {"status": "unavailable", "message": None},
-            "deepseek": {"status": "configured", "message": None},
+            "deepseek": {"status": "not_configured", "message": None},
         }
 
     runtime.preflight.check = fakeCheck

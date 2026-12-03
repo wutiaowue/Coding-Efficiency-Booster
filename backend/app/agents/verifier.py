@@ -147,6 +147,11 @@ class VerifierAgent:
                 "err",
                 "基线测试存在收集/环境错误，无法安全对比失败集合；补丁验证将按严格模式判定",
             )
+            snippet = sanitizeForClient(
+                (result["stdout"] or "") + "\n" + (result["stderr"] or ""), 2000
+            ).strip()
+            if snippet:
+                log("err", "基线测试错误摘要：\n" + snippet)
         else:
             names = ", ".join(sorted(failures)[:8]) or "无法解析用例名"
             log(

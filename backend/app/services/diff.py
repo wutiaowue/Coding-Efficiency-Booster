@@ -68,10 +68,10 @@ def parseDiffFiles(raw: str) -> list[dict[str, Any]]:
         if line.startswith("diff --git "):
             current = None
         elif line.startswith("--- "):
-            path = line[4:].strip()
+            path = line[4:].split("\t", 1)[0].strip().strip('"')
             previous = path[2:] if path.startswith("a/") else None
         elif line.startswith("+++ "):
-            path = line[4:].strip()
+            path = line[4:].split("\t", 1)[0].strip().strip('"')
             if path == "/dev/null":
                 current = previous
             else:
@@ -113,7 +113,7 @@ def findNewFileCollisions(repoDir: Path, raw: str) -> list[str]:
         if line.startswith("--- "):
             previous = line[4:].split("\t", 1)[0].strip()
         elif line.startswith("+++ "):
-            plus = line[4:].split("\t", 1)[0].strip()
+            plus = line[4:].split("\t", 1)[0].strip().strip('"')
             if previous == "/dev/null" and plus.startswith("b/"):
                 path = plus[2:].strip()
                 if path and (repoDir / path).exists():

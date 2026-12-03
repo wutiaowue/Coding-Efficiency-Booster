@@ -33,6 +33,15 @@ from app.sessions.store import MemoryStore
 logger = logging.getLogger(__name__)
 
 
+def parseReadOnly(value: object) -> bool:
+    """只接受布尔值或明确的字符串真值，避免 bool('false') 误判。"""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "1", "yes"}
+    return False
+
+
 class TaskManager:
     def __init__(
         self,
@@ -292,7 +301,7 @@ class TaskManager:
         if not isinstance(constraints, list) or not isinstance(acceptance, list):
             raise StageFailure("planning", "任务卡格式不合法")
         constraintText = " ".join(str(item) for item in constraints)
-        readOnly = bool(payload.get("read_only"))
+        readOnly = parseReadOnly(payload.get("read_only"))
         if not readOnly and "不修改代码" in constraintText:
             readOnly = True
         task.task_card = {

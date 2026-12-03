@@ -59,3 +59,32 @@ async def test_reject_path_traversal(repo):
     ok, error = await checkAndApplyPatch(repo, badDiff)
     assert not ok
     assert "路径" in error
+
+
+async def test_reject_new_file_that_already_exists(repo):
+    collisionDiff = """diff --git a/example.py b/example.py
+new file mode 100644
+--- /dev/null
++++ b/example.py
+@@ -0,0 +1,2 @@
++def add(a, b):
++    return a + b
+"""
+    ok, error = await checkAndApplyPatch(repo, collisionDiff)
+    assert not ok
+    assert "已存在" in error
+    assert "example.py" in error
+
+
+async def test_apply_genuine_new_file(repo):
+    newFileDiff = """diff --git a/new_test.py b/new_test.py
+new file mode 100644
+--- /dev/null
++++ b/new_test.py
+@@ -0,0 +1,2 @@
++def test_ok():
++    assert True
+"""
+    ok, error = await checkAndApplyPatch(repo, newFileDiff)
+    assert ok, error
+    assert (repo / "new_test.py").exists()

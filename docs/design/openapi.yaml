@@ -923,6 +923,10 @@ components:
           type: array
           items:
             type: string
+        read_only:
+          type: boolean
+          default: false
+          description: 只读审查任务；不生成补丁、不执行容器验证
 
     ContextFile:
       type: object

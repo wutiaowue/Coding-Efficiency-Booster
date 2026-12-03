@@ -368,6 +368,7 @@ function renderTaskBody(task, ui) {
       ${task.failure ? renderFailure(task.failure) : ""}
       ${renderTaskCardSection(task.task_card)}
       ${renderContextSection(task.context)}
+      ${task.task_card?.read_only ? '<div class="empty-state" style="margin:0 0 14px;font-size:12px;">只读审查任务：未生成补丁，未执行容器验证。</div>' : ""}
       ${renderDiffsSection(task, ui)}
       ${renderVerificationsSection(task, ui)}
       ${renderReviewSection(task.review)}

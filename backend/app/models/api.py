@@ -130,6 +130,7 @@ class TaskCard(BaseModel):
     goal: str
     constraints: list[str] = Field(default_factory=list)
     acceptance: list[str] = Field(default_factory=list)
+    read_only: bool = False
 
 
 class ContextFile(BaseModel):

@@ -88,10 +88,34 @@ async def _runGitApply(repoDir: Path, patchFile: Path, checkOnly: bool) -> tuple
     return process.returncode or 0, stderr.decode("utf-8", errors="replace")
 
 
+def findNewFileCollisions(repoDir: Path, raw: str) -> list[str]:
+    """找出被当作新文件创建、但仓库中已存在的路径。"""
+    collisions: list[str] = []
+    previous: str | None = None
+    for line in raw.splitlines():
+        if line.startswith("--- "):
+            previous = line[4:].split("\t", 1)[0].strip()
+        elif line.startswith("+++ "):
+            plus = line[4:].split("\t", 1)[0].strip()
+            if previous == "/dev/null" and plus.startswith("b/"):
+                path = plus[2:].strip()
+                if path and (repoDir / path).exists():
+                    collisions.append(path)
+    return collisions
+
+
 async def checkAndApplyPatch(repoDir: Path, raw: str) -> tuple[bool, str]:
     problems = validateDiffPaths(raw)
     if problems:
         return False, "；".join(problems[:10])
+    collisions = findNewFileCollisions(repoDir, raw)
+    if collisions:
+        names = "、".join(collisions[:5])
+        return (
+            False,
+            f"以下文件已存在，不能作为新文件创建：{names}。"
+            "请改为生成修改现有文件的 diff，或使用新的文件路径。",
+        )
     patchFile = repoDir.parent / f".patch-{abs(hash(raw))}.diff"
     patchFile.write_text(raw if raw.endswith("\n") else raw + "\n", encoding="utf-8")
     try:

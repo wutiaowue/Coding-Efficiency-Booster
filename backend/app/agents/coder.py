@@ -9,6 +9,7 @@ from app.core.utils import sanitizeForClient
 from app.prompts.templates import CODER_SYSTEM, buildCoderPrompt
 from app.services.diff import checkAndApplyPatch, extractDiff, parseDiffFiles
 from app.services.llm import LlmClient, LlmError
+from app.services.search import iterPythonFiles
 from app.sessions.models import TaskRecord
 
 
@@ -25,6 +26,7 @@ class CoderAgent:
     ) -> dict:
         lastError = ""
         lastRaw = ""
+        existingFiles = iterPythonFiles(repoDir)
         for attempt in range(2):
             extra = lastError if attempt > 0 else None
             prompt = buildCoderPrompt(
@@ -33,6 +35,7 @@ class CoderAgent:
                 task.task_card,
                 task.context,
                 previousFailure if extra is None else f"{previousFailure or ''}\n\n上次补丁应用失败：\n{extra}",
+                existingFiles,
             )
             try:
                 response = await self._llm.completeText(CODER_SYSTEM, prompt, maxTokens=6000)

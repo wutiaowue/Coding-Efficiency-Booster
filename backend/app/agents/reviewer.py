@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from app.core.errors import StageFailure
 from app.core.utils import utcNowIso
-from app.prompts.templates import REVIEWER_SYSTEM, buildReviewerPrompt
+from app.prompts.templates import (
+    REVIEWER_SYSTEM,
+    buildReadOnlyReviewerPrompt,
+    buildReviewerPrompt,
+)
 from app.services.llm import LlmClient, LlmError
 from app.sessions.models import TaskRecord
 
@@ -29,6 +33,16 @@ class ReviewerAgent:
         prompt = buildReviewerPrompt(
             task.requirement, lastDiff, task.context, verificationText
         )
+        return await self._complete(prompt, defaultFile="(diff)")
+
+    async def reviewReadOnly(self, task: TaskRecord) -> dict:
+        files = (task.context or {}).get("files") or []
+        if not files:
+            raise StageFailure("reviewing", "未定位到可审查的文件，请补充更具体的审查范围")
+        prompt = buildReadOnlyReviewerPrompt(task.requirement, task.context)
+        return await self._complete(prompt, defaultFile="(context)")
+
+    async def _complete(self, prompt: str, defaultFile: str) -> dict:
         try:
             payload = await self._llm.completeJson(REVIEWER_SYSTEM, prompt, maxTokens=2500)
         except LlmError as exc:
@@ -53,7 +67,7 @@ class ReviewerAgent:
             issues.append(
                 {
                     "severity": severity,
-                    "file": str(item.get("file") or "(diff)"),
+                    "file": str(item.get("file") or defaultFile),
                     "line": max(lineNo, 0),
                     "message": str(item.get("message") or "未提供说明"),
                     "suggestion": str(item["suggestion"]) if item.get("suggestion") else None,

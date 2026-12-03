@@ -258,8 +258,11 @@ class TaskManager:
         await self._cloneStage(task)
         await self._planStage(task)
         await self._contextStage(task)
-        await self._codeAndVerify(task)
-        await self._reviewStage(task)
+        if task.task_card and task.task_card.get("read_only"):
+            await self._readOnlyReview(task)
+        else:
+            await self._codeAndVerify(task)
+            await self._reviewStage(task)
         self._markDone(task)
 
     async def _cloneStage(self, task: TaskRecord) -> None:
@@ -288,10 +291,15 @@ class TaskManager:
             raise StageFailure("planning", "任务卡缺少目标（goal）")
         if not isinstance(constraints, list) or not isinstance(acceptance, list):
             raise StageFailure("planning", "任务卡格式不合法")
+        constraintText = " ".join(str(item) for item in constraints)
+        readOnly = bool(payload.get("read_only"))
+        if not readOnly and "不修改代码" in constraintText:
+            readOnly = True
         task.task_card = {
             "goal": goal.strip(),
             "constraints": [str(item) for item in constraints][:8],
             "acceptance": [str(item) for item in acceptance][:8],
+            "read_only": readOnly,
         }
         task.last_event_id = self._events.publish(
             task.id,
@@ -303,6 +311,10 @@ class TaskManager:
                 "at": utcNowIso(),
             },
         )
+        if readOnly:
+            self._logs.add(
+                task, "info", "planning", "识别为只读审查任务：将跳过补丁生成与容器验证"
+            )
         self._finishStage(task, "planning", "任务卡已生成")
 
     async def _contextStage(self, task: TaskRecord) -> None:
@@ -418,6 +430,30 @@ class TaskManager:
             self._emitStage(task, "verifying", "retry", f"第 {roundNo} 轮验证失败，准备重试", roundNo)
             self._logs.add(task, "err", "verifying", f"第 {roundNo} 轮验证失败，准备进入下一轮")
 
+    async def _readOnlyReview(self, task: TaskRecord) -> None:
+        skipMessage = "只读审查模式：已跳过"
+        for stage in ("coding", "verifying"):
+            task.setStage(stage, "done", skipMessage)
+            self._emitStage(task, stage, "done", skipMessage, None)
+        self._logs.add(
+            task, "info", "reviewing", "只读审查模式：跳过补丁生成与容器验证"
+        )
+
+        self._startStage(task, "reviewing", "执行只读代码审查")
+        review = await self._reviewer.reviewReadOnly(task)
+        task.review = review
+        task.last_event_id = self._events.publish(
+            task.id,
+            "review",
+            {
+                "task_id": task.id,
+                "trace_id": task.trace_id,
+                "review": review,
+                "at": utcNowIso(),
+            },
+        )
+        self._finishStage(task, "reviewing", "只读代码审查完成")
+
     async def _reviewStage(self, task: TaskRecord) -> None:
         self._startStage(task, "reviewing", "执行语义审查")
         review = await self._reviewer.review(task)
@@ -472,7 +508,10 @@ class TaskManager:
         task.status = "done"
         task.current_stage = "done"
         task.setStage("done", "done", "任务完成")
-        task.last_message = "任务完成，可查看 diff、验证结果与审查意见"
+        if task.task_card and task.task_card.get("read_only"):
+            task.last_message = "只读审查完成，可查看审查意见"
+        else:
+            task.last_message = "任务完成，可查看 diff、验证结果与审查意见"
         self._finishMeta(task)
         self._logs.add(task, "ok", "done", task.last_message)
         task.last_event_id = self._events.publish(

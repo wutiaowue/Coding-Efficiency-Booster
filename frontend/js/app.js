@@ -659,22 +659,30 @@ function scheduleDraftSave() {
 
 function bindEvents() {
   document.getElementById("newSessionBtn").addEventListener("click", async () => {
-    state.searchQuery = "";
-    const searchInput = document.getElementById("sessionSearch");
-    if (searchInput) searchInput.value = "";
-    const blank = state.sessions.find(
-      (item) => item.task_count === 0 && item.id !== state.currentSessionId,
-    );
-    if (blank) {
-      await selectSession(blank.id);
-      return;
-    }
+    const button = document.getElementById("newSessionBtn");
+    if (button.dataset.busy === "1") return;
+    button.dataset.busy = "1";
     try {
+      state.searchQuery = "";
+      const searchInput = document.getElementById("sessionSearch");
+      if (searchInput) searchInput.value = "";
+      await loadSessions("");
+      const blank = state.sessions.find((item) => item.task_count === 0);
+      if (blank) {
+        if (blank.id === state.currentSessionId) {
+          document.getElementById("repoInput")?.focus();
+          return;
+        }
+        await selectSession(blank.id);
+        return;
+      }
       const created = await api.createSession();
       state.sessions.unshift(created.data);
       await selectSession(created.data.id, { force: true });
     } catch (error) {
       showToast(error.message || "新建会话失败", "error");
+    } finally {
+      delete button.dataset.busy;
     }
   });
 

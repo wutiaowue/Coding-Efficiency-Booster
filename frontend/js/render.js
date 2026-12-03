@@ -152,6 +152,14 @@ export function renderInputCard({ session, system, submitting, error }) {
     <div class="input-card">
       <h2>${title}</h2>
       <div class="sub">${subtitle}</div>
+      <div class="pipeline-preview" aria-hidden="true">
+        <span><b>01</b>接入</span>
+        <span><b>02</b>解析</span>
+        <span><b>03</b>定位</span>
+        <span><b>04</b>生成</span>
+        <span><b>05</b>验证</span>
+        <span><b>06</b>审查</span>
+      </div>
       <div class="field">
         <label for="repoInput">GitHub 仓库地址</label>
         <input id="repoInput" type="text" placeholder="https://github.com/owner/repo" value="${escapeHtml(draft.repo_url)}" autocomplete="off" spellcheck="false" />
@@ -368,7 +376,7 @@ function renderTaskBody(task, ui) {
       ${task.failure ? renderFailure(task.failure) : ""}
       ${renderTaskCardSection(task.task_card)}
       ${renderContextSection(task.context)}
-      ${task.task_card?.read_only ? '<div class="empty-state" style="margin:0 0 14px;font-size:12px;">只读审查任务：未生成补丁，未执行容器验证。</div>' : ""}
+      ${task.task_card?.read_only ? '<div class="readonly-note">只读审查任务：未生成补丁，未执行容器验证。</div>' : ""}
       ${renderDiffsSection(task, ui)}
       ${renderVerificationsSection(task, ui)}
       ${renderReviewSection(task.review)}

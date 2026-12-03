@@ -224,7 +224,7 @@ StageEvent    { task_id, stage, status, message, ts }
 | `DEEPSEEK_API_KEY` | DeepSeek API Key | 是（仅后端读取） |
 | `DEEPSEEK_BASE_URL` | DeepSeek 兼容接口地址（待官方核实） | 否 |
 | `DEEPSEEK_MODEL` | 模型名（待官方核实） | 否 |
-| `APP_HOST` / `APP_PORT` | 服务监听地址/端口，默认 `127.0.0.1:8000` | 否 |
+| `APP_HOST` / `APP_PORT` | 服务监听地址/端口，默认 `127.0.0.1:8010` | 否 |
 | `MAX_RETRY_ROUNDS` | 最大重试轮次，默认 3 | 否 |
 | `CLONE_TIMEOUT_SEC` | 克隆超时，默认 120 | 否 |
 | `CONTAINER_TIMEOUT_SEC` | 单轮容器执行超时，默认 300 | 否 |
@@ -273,13 +273,13 @@ StageEvent    { task_id, stage, status, message, ts }
 ```
 cd backend
 uv sync
-uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8010
 ```
 
 ### 10.3 端到端验证
 
 ```
-浏览器打开 http://127.0.0.1:8000
+浏览器打开 http://127.0.0.1:8010
 → 输入演示仓库 URL + "修复某函数在空输入下返回 None 的缺陷"
 → 页面依次流式显示：克隆中 → 定位文件 → 生成补丁 → 容器执行 pytest → 审查中 → 完成
 → 预期结果：

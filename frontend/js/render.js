@@ -294,7 +294,7 @@ function renderVerificationsSection(task, ui) {
           <span>exit=${current.exit_code}</span>
           <span>${formatDuration(current.duration_ms)}</span>
           <span style="font-family:var(--mono);">${escapeHtml(current.cmd)}</span>
-          ${current.degraded ? '<span class="chip warn">TODO:DEGRADED 静态检查</span>' : ""}
+          ${current.degraded ? '<span class="chip warn">TODO:DEGRADED</span>' : ""}
         </div>
         ${current.stdout ? `<div class="section-head"><h3>stdout</h3></div><pre class="code small">${escapeHtml(current.stdout)}</pre>` : ""}
         ${current.stderr ? `<div class="section-head" style="margin-top:8px;"><h3>stderr</h3></div><pre class="code small">${escapeHtml(current.stderr)}</pre>` : ""}

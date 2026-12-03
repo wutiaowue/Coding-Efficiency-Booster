@@ -105,6 +105,16 @@ class TaskRecord:
     asyncio_task: Any = None
     image_tag: str | None = None
     started_monotonic: float = 0.0
+    build_elapsed_seconds: float = 0.0
+    build_in_progress_since: float | None = None
+    test_kind: str = ""
+    test_cmd: list[str] = field(default_factory=list)
+    test_cmd_text: str = ""
+    baseline_collected: bool = False
+    baseline_status: str = ""
+    baseline_degraded: bool = False
+    baseline_comparable: bool = False
+    baseline_failures: set[str] = field(default_factory=set)
 
     def toSummary(self) -> dict[str, Any]:
         return {

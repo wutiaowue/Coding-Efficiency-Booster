@@ -6,12 +6,20 @@ from app.services.docker import DockerInfraError
 from app.sessions.models import TaskRecord
 
 
+def result(exitCode: int, stdout: str = "", stderr: str = "") -> dict:
+    return {
+        "exit_code": exitCode,
+        "stdout": stdout,
+        "stderr": stderr,
+        "duration_ms": 12,
+    }
+
+
 class FakeDocker:
-    def __init__(self, exitCode=0, hasPytest=True, failBuild=False, runError=None):
-        self.exitCode = exitCode
+    def __init__(self, results=None, hasPytest=True, failBuild=False):
+        self.results = list(results or [])
         self._hasPytest = hasPytest
         self.failBuild = failBuild
-        self.runError = runError
         self.commands = []
 
     async def buildDepsImage(self, taskId, repoDir, timeoutSec):
@@ -24,14 +32,12 @@ class FakeDocker:
 
     async def runCommand(self, imageTag, command, repoDir, timeoutSec, onContainer=None):
         self.commands.append(command)
-        if self.runError:
-            raise self.runError
-        return {
-            "exit_code": self.exitCode,
-            "stdout": "STDOUT",
-            "stderr": "STDERR" if self.exitCode else "",
-            "duration_ms": 12,
-        }
+        if not self.results:
+            raise AssertionError("FakeDocker 没有更多预设结果")
+        item = self.results.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
 
 
 def makeTask() -> TaskRecord:
@@ -59,46 +65,126 @@ def makeSettings() -> AppSettings:
     )
 
 
-async def test_pytest_pass(tmp_path: Path):
+def makeTestFile(tmp_path: Path) -> None:
     (tmp_path / "test_sample.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
-    agent = VerifierAgent(FakeDocker(exitCode=0), makeSettings())
-    logs = []
-    result = await agent.verify(makeTask(), tmp_path, 1, lambda level, message: logs.append(message))
-    assert result["status"] == "PASS"
-    assert result["degraded"] is False
-    assert result["cmd"] == "python -m pytest -q"
 
 
-async def test_pytest_fail(tmp_path: Path):
-    (tmp_path / "test_sample.py").write_text("def test_bad():\n    assert False\n", encoding="utf-8")
-    agent = VerifierAgent(FakeDocker(exitCode=1), makeSettings())
-    result = await agent.verify(makeTask(), tmp_path, 1, lambda level, message: None)
-    assert result["status"] == "FAIL"
-    assert "STDERR" in result["stderr"]
-
-
-async def test_infra_error_from_container(tmp_path: Path):
-    (tmp_path / "test_sample.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
-    docker = FakeDocker(runError=DockerInfraError("容器执行超时或中断（60s）"))
+async def test_baseline_and_patch_pass(tmp_path: Path):
+    makeTestFile(tmp_path)
+    docker = FakeDocker([result(0), result(0)])
     agent = VerifierAgent(docker, makeSettings())
-    result = await agent.verify(makeTask(), tmp_path, 2, lambda level, message: None)
-    assert result["status"] == "INFRA_ERROR"
-    assert result["round"] == 2
+    task = makeTask()
+
+    prepared = await agent.prepare(task, tmp_path, lambda level, message: None)
+    assert prepared["status"] == "PASS"
+    verification = await agent.verify(task, tmp_path, 1, lambda level, message: None)
+    assert verification["status"] == "PASS"
+    assert verification["degraded"] is False
+    assert verification["cmd"] == "python -m pytest -q"
+
+
+async def test_new_failure_causes_fail(tmp_path: Path):
+    makeTestFile(tmp_path)
+    docker = FakeDocker([result(0), result(1, "FAILED tests/test_new.py::test_bad - assert\n")])
+    agent = VerifierAgent(docker, makeSettings())
+    task = makeTask()
+
+    await agent.prepare(task, tmp_path, lambda level, message: None)
+    verification = await agent.verify(task, tmp_path, 1, lambda level, message: None)
+    assert verification["status"] == "FAIL"
+
+
+async def test_baseline_env_failure_without_new_failure_passes_degraded(tmp_path: Path):
+    makeTestFile(tmp_path)
+    failedOutput = "FAILED tests/test_pager.py::test_pager - missing less\n"
+    docker = FakeDocker([result(1, failedOutput), result(1, failedOutput)])
+    agent = VerifierAgent(docker, makeSettings())
+    task = makeTask()
+
+    prepared = await agent.prepare(task, tmp_path, lambda level, message: None)
+    assert prepared["status"] == "FAIL"
+    assert task.baseline_failures == {"tests/test_pager.py::test_pager"}
+
+    logs = []
+    verification = await agent.verify(
+        task, tmp_path, 1, lambda level, message: logs.append(message)
+    )
+    assert verification["status"] == "PASS"
+    assert verification["degraded"] is True
+    assert any("未引入新失败" in message for message in logs)
+
+
+async def test_baseline_env_failure_with_new_failure_fails(tmp_path: Path):
+    makeTestFile(tmp_path)
+    baselineOutput = "FAILED tests/test_pager.py::test_pager - missing less\n"
+    patchedOutput = baselineOutput + "FAILED tests/test_new.py::test_bad - assert\n"
+    docker = FakeDocker([result(1, baselineOutput), result(1, patchedOutput)])
+    agent = VerifierAgent(docker, makeSettings())
+    task = makeTask()
+
+    await agent.prepare(task, tmp_path, lambda level, message: None)
+    verification = await agent.verify(task, tmp_path, 1, lambda level, message: None)
+    assert verification["status"] == "FAIL"
+
+
+async def test_infra_error_from_baseline(tmp_path: Path):
+    makeTestFile(tmp_path)
+    docker = FakeDocker([DockerInfraError("容器执行超时或中断（60s）")])
+    agent = VerifierAgent(docker, makeSettings())
+    prepared = await agent.prepare(makeTask(), tmp_path, lambda level, message: None)
+    assert prepared["status"] == "INFRA_ERROR"
 
 
 async def test_infra_error_from_build(tmp_path: Path):
     agent = VerifierAgent(FakeDocker(failBuild=True), makeSettings())
-    result = await agent.verify(makeTask(), tmp_path, 1, lambda level, message: None)
-    assert result["status"] == "INFRA_ERROR"
+    prepared = await agent.prepare(makeTask(), tmp_path, lambda level, message: None)
+    assert prepared["status"] == "INFRA_ERROR"
 
 
 async def test_static_check_degraded_without_tests(tmp_path: Path):
     (tmp_path / "module.py").write_text("VALUE = 1\n", encoding="utf-8")
-    docker = FakeDocker(exitCode=0)
+    docker = FakeDocker([result(0)])
     agent = VerifierAgent(docker, makeSettings())
+    task = makeTask()
+
+    prepareLogs = []
+    prepared = await agent.prepare(
+        task, tmp_path, lambda level, message: prepareLogs.append(message)
+    )
+    assert prepared["degraded"] is True
     logs = []
-    result = await agent.verify(makeTask(), tmp_path, 1, lambda level, message: logs.append(message))
-    assert result["status"] == "PASS"
-    assert result["degraded"] is True
+    verification = await agent.verify(
+        task, tmp_path, 1, lambda level, message: logs.append(message)
+    )
+    assert verification["status"] == "PASS"
+    assert verification["degraded"] is True
     assert docker.commands[0][:3] == ["python", "-m", "compileall"]
-    assert any("TODO:DEGRADED" in message for message in logs)
+    assert any("TODO:DEGRADED" in message for message in prepareLogs)
+
+
+async def test_baseline_collection_error_is_not_suppressed(tmp_path: Path):
+    makeTestFile(tmp_path)
+    errorOutput = "ERROR tests/test_sample.py - ModuleNotFoundError: No module named 'freezegun'\n"
+    docker = FakeDocker([result(2, errorOutput), result(2, errorOutput)])
+    agent = VerifierAgent(docker, makeSettings())
+    task = makeTask()
+
+    prepared = await agent.prepare(task, tmp_path, lambda level, message: None)
+    assert prepared["status"] == "FAIL"
+    assert task.baseline_comparable is False
+
+    verification = await agent.verify(task, tmp_path, 1, lambda level, message: None)
+    assert verification["status"] == "FAIL"
+
+
+async def test_unittest_failure_is_not_baseline_suppressed(tmp_path: Path):
+    makeTestFile(tmp_path)
+    output = "FAIL: test_ok (tests.test_sample)\n"
+    docker = FakeDocker([result(1, output), result(1, output)], hasPytest=False)
+    agent = VerifierAgent(docker, makeSettings())
+    task = makeTask()
+
+    await agent.prepare(task, tmp_path, lambda level, message: None)
+    verification = await agent.verify(task, tmp_path, 1, lambda level, message: None)
+    assert verification["status"] == "FAIL"
+    assert task.test_kind == "unittest"

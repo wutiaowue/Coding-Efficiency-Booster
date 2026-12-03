@@ -7,7 +7,7 @@ info:
     所有写接口必须携带 Idempotency-Key；任务创建/停止/重跑为异步，创建任务返回 202。
     首版仅监听 127.0.0.1，无认证；服务重启后内存会话丢失。
 servers:
-  - url: http://127.0.0.1:8000
+  - url: http://127.0.0.1:8010
     description: 本地回环地址
 tags:
   - name: System

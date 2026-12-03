@@ -24,7 +24,11 @@ WORKDIR /workspace
 COPY repo/ /workspace/
 RUN python -m pip install -U pip setuptools wheel pytest \\
  && if [ -f requirements.txt ]; then pip install -r requirements.txt; fi \\
- && if [ -f pyproject.toml ] || [ -f setup.py ]; then pip install -e . || pip install .; fi
+ && if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi \\
+ && if [ -f requirements_dev.txt ]; then pip install -r requirements_dev.txt; fi \\
+ && if [ -f requirements-test.txt ]; then pip install -r requirements-test.txt; fi \\
+ && if [ -f pyproject.toml ] || [ -f setup.py ]; then pip install -e . || pip install .; fi \\
+ && if [ -f pyproject.toml ]; then (pip install --group tests || pip install --group test || pip install -e ".[test]" || pip install -e ".[tests]" || true); fi
 """
 
 

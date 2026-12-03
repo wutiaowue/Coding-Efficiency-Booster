@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from contextlib import suppress
 
 from app.agents.coder import CoderAgent
 from app.agents.context_builder import ContextBuilderAgent
@@ -203,12 +204,38 @@ class TaskManager:
         task.started_at = utcNowIso()
         task.started_monotonic = time.monotonic()
         timeoutSec = int(task.config_snapshot["task_timeout_sec"])
+        executeTask = asyncio.create_task(self._execute(task))
         try:
-            await asyncio.wait_for(self._execute(task), timeout=timeoutSec)
+            while True:
+                buildCredit = task.build_elapsed_seconds
+                if task.build_in_progress_since is not None:
+                    buildCredit += max(0.0, time.monotonic() - task.build_in_progress_since)
+                activeElapsed = time.monotonic() - task.started_monotonic - buildCredit
+                remaining = timeoutSec - activeElapsed
+                if remaining <= 0:
+                    if executeTask.done():
+                        executeTask.result()
+                        break
+                    raise asyncio.TimeoutError
+                done, _ = await asyncio.wait({executeTask}, timeout=min(remaining, 0.5))
+                if executeTask in done:
+                    executeTask.result()
+                    break
         except asyncio.CancelledError:
+            executeTask.cancel()
+            with suppress(asyncio.CancelledError):
+                await executeTask
             self._markStopped(task)
         except asyncio.TimeoutError:
-            self._markFailed(task, task.current_stage, f"任务总超时（{timeoutSec}s）", None)
+            executeTask.cancel()
+            with suppress(asyncio.CancelledError):
+                await executeTask
+            self._markFailed(
+                task,
+                task.current_stage,
+                f"任务执行超时（有效时长 {timeoutSec}s；镜像构建时间不计入）",
+                None,
+            )
         except StageFailure as exc:
             self._markFailed(task, exc.stage, exc.reason, exc.lastLog)
         except LlmError as exc:
@@ -217,6 +244,10 @@ class TaskManager:
             logger.exception("任务执行出现未预期异常：task=%s", task.id)
             self._markFailed(task, task.current_stage, "任务执行出现未预期错误", None)
         finally:
+            if not executeTask.done():
+                executeTask.cancel()
+                with suppress(asyncio.CancelledError):
+                    await executeTask
             if task.image_tag:
                 await self._docker.removeImage(task.image_tag)
                 task.image_tag = None
@@ -304,6 +335,23 @@ class TaskManager:
         repoDir = self._workspace.repoDir(task.id)
         maxRounds = int(task.config_snapshot["max_retry_rounds"])
         previousFailure: str | None = None
+
+        self._startStage(task, "coding", "准备验证镜像与基线测试", 1)
+
+        def prepareLog(level: str, message: str) -> None:
+            self._logs.add(task, level, "coding", message)
+
+        prepared = await self._verifier.prepare(task, repoDir, prepareLog)
+        if prepared.get("status") == "INFRA_ERROR":
+            task.setStage("coding", "failed", "基线验证环境异常")
+            raise StageFailure(
+                "verifying",
+                "基线验证环境异常（INFRA_ERROR），请修复 Docker 环境后重新运行",
+                prepared.get("log") or prepared.get("message"),
+            )
+        self._logs.add(
+            task, "ok", "coding", f"基线验证准备完成（{task.baseline_status or 'PASS'}）"
+        )
 
         for roundNo in range(1, maxRounds + 1):
             self._startStage(task, "coding", f"Coder 第 {roundNo} 轮生成 diff", roundNo)

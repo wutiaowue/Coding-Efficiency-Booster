@@ -1,0 +1,94 @@
+"""进程内运行时组装。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from app.agents.coder import CoderAgent
+from app.agents.context_builder import ContextBuilderAgent
+from app.agents.reviewer import ReviewerAgent
+from app.agents.verifier import VerifierAgent
+from app.config import LOOPBACK_HOSTS, AppSettings, SettingsService
+from app.core.events import TaskEventBus
+from app.core.task_logging import TaskLogSink
+from app.core.task_manager import TaskManager
+from app.services.docker import DockerService
+from app.services.llm import LlmClient
+from app.services.preflight import PreflightService
+from app.services.workspace import WorkspaceService
+from app.sessions.store import MemoryStore
+
+
+@dataclass
+class Runtime:
+    settings: AppSettings
+    settingsService: SettingsService
+    store: MemoryStore
+    events: TaskEventBus
+    logs: TaskLogSink
+    preflight: PreflightService
+    workspace: WorkspaceService
+    docker: DockerService
+    llm: LlmClient
+    contextBuilder: ContextBuilderAgent
+    coder: CoderAgent
+    verifier: VerifierAgent
+    reviewer: ReviewerAgent
+    taskManager: TaskManager
+
+
+def validateStartup(settings: AppSettings) -> None:
+    if settings.app_host.strip().lower() not in LOOPBACK_HOSTS:
+        raise RuntimeError(
+            f"安全约束：APP_HOST={settings.app_host} 不是回环地址；首版仅允许 127.0.0.1/localhost/::1"
+        )
+    if not settings.deepseek_api_key.strip():
+        raise RuntimeError(
+            "缺少必要配置 DEEPSEEK_API_KEY；请在 backend/.env 中填写后重启服务"
+        )
+
+
+def buildRuntime(settings: AppSettings) -> Runtime:
+    settingsService = SettingsService(settings)
+    store = MemoryStore(settings.max_tasks_per_session)
+    eventBus = TaskEventBus(settings.max_events_per_task)
+    logSink = TaskLogSink(eventBus, settings.max_logs_per_task)
+    preflight = PreflightService(settings)
+    workspace = WorkspaceService(settings.workspacePath)
+    dockerService = DockerService(settings)
+    llm = LlmClient(settings)
+
+    contextBuilder = ContextBuilderAgent(llm)
+    coder = CoderAgent(llm)
+    verifier = VerifierAgent(dockerService, settings)
+    reviewer = ReviewerAgent(llm)
+    taskManager = TaskManager(
+        store=store,
+        settingsService=settingsService,
+        eventBus=eventBus,
+        logSink=logSink,
+        preflight=preflight,
+        workspace=workspace,
+        contextBuilder=contextBuilder,
+        coder=coder,
+        verifier=verifier,
+        reviewer=reviewer,
+        dockerService=dockerService,
+        llm=llm,
+    )
+    return Runtime(
+        settings=settings,
+        settingsService=settingsService,
+        store=store,
+        events=eventBus,
+        logs=logSink,
+        preflight=preflight,
+        workspace=workspace,
+        docker=dockerService,
+        llm=llm,
+        contextBuilder=contextBuilder,
+        coder=coder,
+        verifier=verifier,
+        reviewer=reviewer,
+        taskManager=taskManager,
+    )

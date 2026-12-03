@@ -1,0 +1,61 @@
+import subprocess
+
+import pytest
+
+from app.services.diff import checkAndApplyPatch
+
+VALID_DIFF = """diff --git a/example.py b/example.py
+--- a/example.py
++++ b/example.py
+@@ -1,2 +1,2 @@
+ def add(a, b):
+-    return a - b
++    return a + b
+"""
+
+
+def _git(repo, *args):
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    )
+
+
+@pytest.fixture()
+def repo(tmp_path):
+    path = tmp_path / "repo"
+    path.mkdir()
+    (path / "example.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+    _git(path, "init")
+    _git(path, "config", "user.email", "test@example.com")
+    _git(path, "config", "user.name", "tester")
+    _git(path, "add", ".")
+    _git(path, "commit", "-m", "init")
+    return path
+
+
+async def test_apply_valid_patch(repo):
+    ok, error = await checkAndApplyPatch(repo, VALID_DIFF)
+    assert ok, error
+    assert "return a + b" in (repo / "example.py").read_text(encoding="utf-8")
+
+
+async def test_apply_patch_with_incorrect_hunk_counts(repo):
+    # LLM 常把 hunk 行数写错，--recount 应能纠正
+    miscounted = VALID_DIFF.replace("@@ -1,2 +1,2 @@", "@@ -1,3 +1,5 @@")
+    ok, error = await checkAndApplyPatch(repo, miscounted)
+    assert ok, error
+    assert "return a + b" in (repo / "example.py").read_text(encoding="utf-8")
+
+
+async def test_reject_patch_with_wrong_context(repo):
+    badDiff = VALID_DIFF.replace("-    return a - b", "-    return a * b")
+    ok, error = await checkAndApplyPatch(repo, badDiff)
+    assert not ok
+    assert error
+
+
+async def test_reject_path_traversal(repo):
+    badDiff = "--- a/../secret.py\n+++ b/../secret.py\n@@ -1 +1 @@\n-a\n+b\n"
+    ok, error = await checkAndApplyPatch(repo, badDiff)
+    assert not ok
+    assert "路径" in error

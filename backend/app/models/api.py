@@ -1,0 +1,259 @@
+"""API 响应模型，字段与 docs/design/openapi.yaml 保持一致。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class ErrorResponse(BaseModel):
+    code: str
+    message: str
+    details: dict[str, Any] | None = None
+    trace_id: str
+
+
+class HealthData(BaseModel):
+    status: str
+    version: str
+    server_time: str
+
+
+class HealthResponse(BaseModel):
+    data: HealthData
+    trace_id: str
+
+
+class EnvironmentState(BaseModel):
+    status: str
+    message: str | None = None
+
+
+class Pagination(BaseModel):
+    next_cursor: str | None = None
+    has_more: bool
+
+
+class SettingsData(BaseModel):
+    max_retry_rounds: int
+    max_context_files: int
+    clone_timeout_sec: int
+    container_timeout_sec: int
+    task_timeout_sec: int
+    editable_fields: list[str]
+    source: str
+
+
+class SettingsResponse(BaseModel):
+    data: SettingsData
+    trace_id: str
+
+
+class Draft(BaseModel):
+    repo_url: str
+    requirement: str
+    updated_at: str
+
+
+class DraftResponse(BaseModel):
+    data: Draft
+    trace_id: str
+
+
+class TaskSummary(BaseModel):
+    id: str
+    session_id: str
+    trace_id: str
+    repo_url: str
+    requirement: str
+    status: str
+    current_stage: str
+    created_at: str
+    started_at: str | None = None
+    ended_at: str | None = None
+    duration_ms: int | None = None
+    last_message: str = ""
+    last_event_id: int = 0
+
+
+class SessionSummary(BaseModel):
+    id: str
+    title: str
+    created_at: str
+    updated_at: str
+    task_count: int
+    last_task_status: str | None = None
+    running_task_id: str | None = None
+
+
+class SessionDetail(SessionSummary):
+    draft: Draft
+    tasks: list[TaskSummary]
+
+
+class SessionListResponse(BaseModel):
+    data: list[SessionSummary]
+    pagination: Pagination
+    trace_id: str
+
+
+class SessionDetailResponse(BaseModel):
+    data: SessionDetail
+    trace_id: str
+
+
+class SystemStatusData(BaseModel):
+    docker: EnvironmentState
+    deepseek: EnvironmentState
+    running_task: TaskSummary | None = None
+    checked_at: str
+    server_time: str
+    version: str
+
+
+class SystemStatusResponse(BaseModel):
+    data: SystemStatusData
+    trace_id: str
+
+
+class StageState(BaseModel):
+    stage: str
+    status: str
+    message: str = ""
+    round: int | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+
+
+class TaskCard(BaseModel):
+    goal: str
+    constraints: list[str] = Field(default_factory=list)
+    acceptance: list[str] = Field(default_factory=list)
+
+
+class ContextFile(BaseModel):
+    path: str
+    ranges: str
+    role: str
+    snippet: str | None = None
+
+
+class ContextPack(BaseModel):
+    files: list[ContextFile]
+    call_graph: str
+    test_files: list[str]
+    git_log: str | None = None
+
+
+class DiffFile(BaseModel):
+    path: str
+    additions: int
+    deletions: int
+
+
+class DiffRound(BaseModel):
+    round: int
+    raw: str
+    files: list[DiffFile]
+
+
+class Verification(BaseModel):
+    round: int
+    status: str
+    degraded: bool
+    exit_code: int
+    cmd: str
+    stdout: str = ""
+    stderr: str = ""
+    duration_ms: int
+    image: str = ""
+    network: str = ""
+    created_at: str | None = None
+
+
+class ReviewIssue(BaseModel):
+    severity: str
+    file: str
+    line: int
+    message: str
+    suggestion: str | None = None
+
+
+class Review(BaseModel):
+    summary: str
+    issues: list[ReviewIssue]
+    created_at: str | None = None
+
+
+class Failure(BaseModel):
+    stage: str
+    reason: str
+    last_log: str | None = None
+    at: str | None = None
+
+
+class LogEntry(BaseModel):
+    at: str
+    stage: str
+    level: str
+    message: str
+
+
+class TaskDetail(TaskSummary):
+    config_snapshot: dict[str, int]
+    stages: list[StageState]
+    task_card: TaskCard | None = None
+    context: ContextPack | None = None
+    diffs: list[DiffRound]
+    verifications: list[Verification]
+    review: Review | None = None
+    failure: Failure | None = None
+    logs: list[LogEntry]
+    logs_truncated: bool
+
+
+class TaskDetailResponse(BaseModel):
+    data: TaskDetail
+    trace_id: str
+
+
+class CreateTaskData(BaseModel):
+    task_id: str
+    session_id: str
+    trace_id: str
+    status: str
+    current_stage: str
+    event_url: str
+    created_at: str
+
+
+class CreateTaskResponse(BaseModel):
+    data: CreateTaskData
+    trace_id: str
+
+
+class StopTaskData(BaseModel):
+    task_id: str
+    stop_requested: bool
+    trace_id: str
+
+
+class StopTaskResponse(BaseModel):
+    data: StopTaskData
+    trace_id: str
+
+
+class RerunTaskData(BaseModel):
+    source_task_id: str
+    task_id: str
+    session_id: str
+    status: str
+    current_stage: str
+    event_url: str
+    created_at: str
+
+
+class RerunTaskResponse(BaseModel):
+    data: RerunTaskData
+    trace_id: str

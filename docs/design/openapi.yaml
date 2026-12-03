@@ -1,0 +1,1257 @@
+openapi: 3.0.3
+info:
+  title: 编码提效助手 API
+  version: 0.1.0
+  description: |
+    编码提效助手首版本地 API。
+    所有写接口必须携带 Idempotency-Key；任务创建/停止/重跑为异步，创建任务返回 202。
+    首版仅监听 127.0.0.1，无认证；服务重启后内存会话丢失。
+servers:
+  - url: http://127.0.0.1:8000
+    description: 本地回环地址
+tags:
+  - name: System
+    description: 健康检查与启动预检
+  - name: Settings
+    description: 非敏感运行配置
+  - name: Sessions
+    description: 会话与草稿
+  - name: Tasks
+    description: 任务与 SSE 事件
+
+paths:
+  /api/v1/health:
+    get:
+      tags: [System]
+      summary: 进程存活检查
+      operationId: getHealth
+      responses:
+        "200":
+          description: 进程存活
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/system/status:
+    get:
+      tags: [System]
+      summary: 启动预检与环境状态
+      description: 每次调用重新检查 Docker 可用性与 DeepSeek 必要配置；不做真实模型调用。
+      operationId: getSystemStatus
+      responses:
+        "200":
+          description: 环境与运行任务状态
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemStatusResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/settings:
+    get:
+      tags: [Settings]
+      summary: 读取非敏感运行配置
+      operationId: getSettings
+      responses:
+        "200":
+          description: 当前运行配置
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    patch:
+      tags: [Settings]
+      summary: 更新非敏感运行配置
+      description: 仅当前进程生效；只影响后续任务；不修改 .env。
+      operationId: updateSettings
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettingsUpdate"
+      responses:
+        "200":
+          description: 更新后的配置
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/sessions:
+    get:
+      tags: [Sessions]
+      summary: 会话列表与搜索
+      operationId: listSessions
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: 匹配会话标题或最近任务仓库
+          schema:
+            type: string
+            maxLength: 100
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: 会话列表
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Sessions]
+      summary: 新建空白会话
+      operationId: createSession
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "201":
+          description: 会话创建成功
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionDetailResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/sessions/{session_id}:
+    get:
+      tags: [Sessions]
+      summary: 会话详情
+      operationId: getSession
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: 会话详情、草稿与任务摘要
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionDetailResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [Sessions]
+      summary: 删除会话
+      description: 有运行任务时必须显式 cancel_running=true；删除会清理关联工作目录。
+      operationId: deleteSession
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: cancel_running
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "204":
+          description: 删除成功，无响应体
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/sessions/{session_id}/draft:
+    put:
+      tags: [Sessions]
+      summary: 保存会话草稿
+      description: 草稿存后端内存；允许空字符串；创建任务成功后清空。
+      operationId: updateSessionDraft
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DraftUpdate"
+      responses:
+        "200":
+          description: 保存后的草稿
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DraftResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/sessions/{session_id}/tasks:
+    post:
+      tags: [Tasks]
+      summary: 创建并异步启动任务
+      description: 立即返回 202；通过 SSE 获取进度。全局同一时间只允许一个运行任务。
+      operationId: createTask
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTaskRequest"
+      responses:
+        "202":
+          description: 任务已受理
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateTaskResponseEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/tasks/{task_id}:
+    get:
+      tags: [Tasks]
+      summary: 任务完整快照
+      operationId: getTask
+      parameters:
+        - $ref: "#/components/parameters/TaskId"
+      responses:
+        "200":
+          description: 任务完整快照
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskDetailResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/tasks/{task_id}/events:
+    get:
+      tags: [Tasks]
+      summary: SSE 任务事件流
+      description: |
+        回放 Last-Event-ID 之后的最近 200 条事件，再推送实时事件。
+        事件类型：stage/task_card/context/diff/verify/review/log/task_done/task_failed/task_stopped。
+      operationId: streamTaskEvents
+      parameters:
+        - $ref: "#/components/parameters/TaskId"
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: SSE 事件流
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Cache-Control:
+              schema:
+                type: string
+                example: no-cache
+            Connection:
+              schema:
+                type: string
+                example: keep-alive
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: SSE 文本流；data 为 JSON。
+              example: |
+                id: 43
+                event: stage
+                data: {"task_id":"task_01H","trace_id":"trc_01H","stage":"coding","status":"running","message":"Coder 生成 diff","round":1,"at":"2026-12-03T08:01:05Z"}
+
+                : heartbeat
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/tasks/{task_id}/stop:
+    post:
+      tags: [Tasks]
+      summary: 停止运行中任务
+      description: 异步停止；最终状态通过 SSE 与任务快照确认。保留已产生结果与日志。
+      operationId: stopTask
+      parameters:
+        - $ref: "#/components/parameters/TaskId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "202":
+          description: 停止请求已受理
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StopTaskResponseEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/tasks/{task_id}/rerun:
+    post:
+      tags: [Tasks]
+      summary: 重跑失败或已停止任务
+      description: 生成一个新任务；源任务保留；仅 failed/stopped 可重跑。
+      operationId: rerunTask
+      parameters:
+        - $ref: "#/components/parameters/TaskId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "202":
+          description: 新任务已受理
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RerunTaskResponseEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  securitySchemes: {}
+
+  headers:
+    XTraceId:
+      description: 请求级 trace id
+      schema:
+        type: string
+    IdempotentReplayed:
+      description: 是否为幂等重放
+      schema:
+        type: string
+        enum: ["true"]
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 8–128 位可见 ASCII；写接口必须
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 128
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      schema:
+        type: string
+    TaskId:
+      name: task_id
+      in: path
+      required: true
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+    LastEventId:
+      name: Last-Event-ID
+      in: header
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+
+  responses:
+    BadRequest:
+      description: 请求格式错误或缺少必要 Header
+      headers:
+        X-Trace-Id:
+          $ref: "#/components/headers/XTraceId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            missingIdempotencyKey:
+              summary: 缺少 Idempotency-Key
+              value:
+                code: IDEMPOTENCY_KEY_REQUIRED
+                message: 写接口必须携带 Idempotency-Key
+                details: null
+                trace_id: trc_01H
+    NotFound:
+      description: 会话或任务不存在
+      headers:
+        X-Trace-Id:
+          $ref: "#/components/headers/XTraceId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            notFound:
+              summary: 任务不存在
+              value:
+                code: NOT_FOUND
+                message: 任务不存在
+                details:
+                  resource: task
+                  id: task_01H
+                trace_id: trc_01H
+    Conflict:
+      description: 业务状态冲突
+      headers:
+        X-Trace-Id:
+          $ref: "#/components/headers/XTraceId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            taskRunning:
+              summary: 已有任务运行
+              value:
+                code: TASK_ALREADY_RUNNING
+                message: 已有任务正在运行
+                details:
+                  task_id: task_01H
+                  session_id: sess_01H
+                trace_id: trc_01H
+    ValidationError:
+      description: 字段校验失败
+      headers:
+        X-Trace-Id:
+          $ref: "#/components/headers/XTraceId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            invalid:
+              summary: 需求为空
+              value:
+                code: VALIDATION_ERROR
+                message: 请求字段校验失败
+                details:
+                  fields:
+                    - field: requirement
+                      message: 需求不能为空，且不超过 2000 字
+                trace_id: trc_01H
+    ServiceUnavailable:
+      description: Docker 不可用或 DeepSeek 未配置
+      headers:
+        X-Trace-Id:
+          $ref: "#/components/headers/XTraceId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            environment:
+              summary: 环境不可用
+              value:
+                code: ENVIRONMENT_UNAVAILABLE
+                message: Docker 不可用，无法启动任务
+                details:
+                  docker: unavailable
+                  deepseek: configured
+                trace_id: trc_01H
+    InternalError:
+      description: 未预期异常
+      headers:
+        X-Trace-Id:
+          $ref: "#/components/headers/XTraceId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            internal:
+              summary: 内部错误
+              value:
+                code: INTERNAL_ERROR
+                message: 服务内部错误，请稍后重试
+                details: null
+                trace_id: trc_01H
+
+  schemas:
+    HealthResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          type: object
+          required: [status, version, server_time]
+          properties:
+            status:
+              type: string
+              enum: [ok]
+            version:
+              type: string
+            server_time:
+              type: string
+              format: date-time
+        trace_id:
+          type: string
+
+    EnvironmentState:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          description: docker 为 available/unavailable/unknown；deepseek 为 configured/not_configured
+        message:
+          type: string
+          nullable: true
+
+    SystemStatusResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          type: object
+          required: [docker, deepseek, running_task, checked_at, server_time, version]
+          properties:
+            docker:
+              $ref: "#/components/schemas/EnvironmentState"
+            deepseek:
+              $ref: "#/components/schemas/EnvironmentState"
+            running_task:
+              allOf:
+                - $ref: "#/components/schemas/TaskSummary"
+              nullable: true
+            checked_at:
+              type: string
+              format: date-time
+            server_time:
+              type: string
+              format: date-time
+            version:
+              type: string
+        trace_id:
+          type: string
+
+    Settings:
+      type: object
+      required:
+        - max_retry_rounds
+        - max_context_files
+        - clone_timeout_sec
+        - container_timeout_sec
+        - task_timeout_sec
+      properties:
+        max_retry_rounds:
+          type: integer
+          minimum: 1
+          maximum: 3
+        max_context_files:
+          type: integer
+          minimum: 5
+          maximum: 50
+        clone_timeout_sec:
+          type: integer
+          minimum: 30
+          maximum: 600
+        container_timeout_sec:
+          type: integer
+          minimum: 60
+          maximum: 1800
+        task_timeout_sec:
+          type: integer
+          minimum: 60
+          maximum: 3600
+
+    SettingsUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        max_retry_rounds:
+          type: integer
+          minimum: 1
+          maximum: 3
+        max_context_files:
+          type: integer
+          minimum: 5
+          maximum: 50
+        clone_timeout_sec:
+          type: integer
+          minimum: 30
+          maximum: 600
+        container_timeout_sec:
+          type: integer
+          minimum: 60
+          maximum: 1800
+        task_timeout_sec:
+          type: integer
+          minimum: 60
+          maximum: 3600
+
+    SettingsData:
+      allOf:
+        - $ref: "#/components/schemas/Settings"
+        - type: object
+          required: [editable_fields, source]
+          properties:
+            editable_fields:
+              type: array
+              items:
+                type: string
+            source:
+              type: string
+              enum: [runtime]
+
+    SettingsResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/SettingsData"
+        trace_id:
+          type: string
+
+    Draft:
+      type: object
+      required: [repo_url, requirement, updated_at]
+      properties:
+        repo_url:
+          type: string
+          maxLength: 512
+        requirement:
+          type: string
+          maxLength: 2000
+        updated_at:
+          type: string
+          format: date-time
+
+    DraftUpdate:
+      type: object
+      required: [repo_url, requirement]
+      properties:
+        repo_url:
+          type: string
+          maxLength: 512
+        requirement:
+          type: string
+          maxLength: 2000
+
+    DraftResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/Draft"
+        trace_id:
+          type: string
+
+    SessionSummary:
+      type: object
+      required: [id, title, created_at, updated_at, task_count, last_task_status, running_task_id]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        task_count:
+          type: integer
+          minimum: 0
+          maximum: 50
+        last_task_status:
+          type: string
+          nullable: true
+          enum: [running, done, failed, stopped]
+        running_task_id:
+          type: string
+          nullable: true
+
+    SessionDetail:
+      allOf:
+        - $ref: "#/components/schemas/SessionSummary"
+        - type: object
+          required: [draft, tasks]
+          properties:
+            draft:
+              $ref: "#/components/schemas/Draft"
+            tasks:
+              type: array
+              maxItems: 50
+              items:
+                $ref: "#/components/schemas/TaskSummary"
+
+    Pagination:
+      type: object
+      required: [next_cursor, has_more]
+      properties:
+        next_cursor:
+          type: string
+          nullable: true
+        has_more:
+          type: boolean
+
+    SessionListResponse:
+      type: object
+      required: [data, pagination, trace_id]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionSummary"
+        pagination:
+          $ref: "#/components/schemas/Pagination"
+        trace_id:
+          type: string
+
+    SessionDetailResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/SessionDetail"
+        trace_id:
+          type: string
+
+    TaskSummary:
+      type: object
+      required:
+        - id
+        - session_id
+        - trace_id
+        - repo_url
+        - requirement
+        - status
+        - current_stage
+        - created_at
+        - last_event_id
+      properties:
+        id:
+          type: string
+        session_id:
+          type: string
+        trace_id:
+          type: string
+        repo_url:
+          type: string
+        requirement:
+          type: string
+        status:
+          type: string
+          enum: [running, done, failed, stopped]
+        current_stage:
+          type: string
+          enum: [cloning, planning, context, coding, verifying, reviewing, done]
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+        duration_ms:
+          type: integer
+          nullable: true
+        last_message:
+          type: string
+        last_event_id:
+          type: integer
+          minimum: 0
+
+    StageState:
+      type: object
+      required: [stage, status]
+      properties:
+        stage:
+          type: string
+          enum: [cloning, planning, context, coding, verifying, reviewing, done]
+        status:
+          type: string
+          enum: [pending, running, done, failed, retry, stopped]
+        message:
+          type: string
+        round:
+          type: integer
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        ended_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    TaskCard:
+      type: object
+      required: [goal, constraints, acceptance]
+      properties:
+        goal:
+          type: string
+        constraints:
+          type: array
+          items:
+            type: string
+        acceptance:
+          type: array
+          items:
+            type: string
+
+    ContextFile:
+      type: object
+      required: [path, ranges, role]
+      properties:
+        path:
+          type: string
+        ranges:
+          type: string
+        role:
+          type: string
+        snippet:
+          type: string
+          nullable: true
+
+    ContextPack:
+      type: object
+      required: [files, call_graph, test_files]
+      properties:
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/ContextFile"
+        call_graph:
+          type: string
+        test_files:
+          type: array
+          items:
+            type: string
+        git_log:
+          type: string
+          nullable: true
+
+    DiffFile:
+      type: object
+      required: [path, additions, deletions]
+      properties:
+        path:
+          type: string
+        additions:
+          type: integer
+        deletions:
+          type: integer
+
+    DiffRound:
+      type: object
+      required: [round, raw, files]
+      properties:
+        round:
+          type: integer
+          minimum: 1
+        raw:
+          type: string
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/DiffFile"
+
+    Verification:
+      type: object
+      required: [round, status, degraded, exit_code, cmd, duration_ms]
+      properties:
+        round:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum: [PASS, FAIL, INFRA_ERROR]
+        degraded:
+          type: boolean
+        exit_code:
+          type: integer
+        cmd:
+          type: string
+        stdout:
+          type: string
+        stderr:
+          type: string
+        duration_ms:
+          type: integer
+        image:
+          type: string
+        network:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    ReviewIssue:
+      type: object
+      required: [severity, file, line, message]
+      properties:
+        severity:
+          type: string
+          enum: [high, medium, low]
+        file:
+          type: string
+        line:
+          type: integer
+        message:
+          type: string
+        suggestion:
+          type: string
+          nullable: true
+
+    Review:
+      type: object
+      required: [summary, issues]
+      properties:
+        summary:
+          type: string
+        issues:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReviewIssue"
+        created_at:
+          type: string
+          format: date-time
+
+    Failure:
+      type: object
+      required: [stage, reason]
+      properties:
+        stage:
+          type: string
+          enum: [cloning, planning, context, coding, verifying, reviewing, done]
+        reason:
+          type: string
+        last_log:
+          type: string
+          nullable: true
+        at:
+          type: string
+          format: date-time
+
+    LogEntry:
+      type: object
+      required: [at, stage, level, message]
+      properties:
+        at:
+          type: string
+          format: date-time
+        stage:
+          type: string
+        level:
+          type: string
+          enum: [info, ok, err]
+        message:
+          type: string
+
+    ConfigSnapshot:
+      $ref: "#/components/schemas/Settings"
+
+    TaskDetail:
+      allOf:
+        - $ref: "#/components/schemas/TaskSummary"
+        - type: object
+          required:
+            - config_snapshot
+            - stages
+            - task_card
+            - context
+            - diffs
+            - verifications
+            - review
+            - failure
+            - logs
+            - logs_truncated
+          properties:
+            config_snapshot:
+              $ref: "#/components/schemas/ConfigSnapshot"
+            stages:
+              type: array
+              items:
+                $ref: "#/components/schemas/StageState"
+            task_card:
+              $ref: "#/components/schemas/TaskCard"
+              nullable: true
+            context:
+              $ref: "#/components/schemas/ContextPack"
+              nullable: true
+            diffs:
+              type: array
+              items:
+                $ref: "#/components/schemas/DiffRound"
+            verifications:
+              type: array
+              items:
+                $ref: "#/components/schemas/Verification"
+            review:
+              $ref: "#/components/schemas/Review"
+              nullable: true
+            failure:
+              $ref: "#/components/schemas/Failure"
+              nullable: true
+            logs:
+              type: array
+              maxItems: 200
+              items:
+                $ref: "#/components/schemas/LogEntry"
+            logs_truncated:
+              type: boolean
+
+    TaskDetailResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/TaskDetail"
+        trace_id:
+          type: string
+
+    CreateTaskRequest:
+      type: object
+      required: [repo_url, requirement]
+      properties:
+        repo_url:
+          type: string
+          maxLength: 512
+          pattern: "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+          example: https://github.com/pallets/click
+        requirement:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          example: 修复 click 在空输入下返回 None 的缺陷，并补充回归测试
+
+    CreateTaskData:
+      type: object
+      required: [task_id, session_id, trace_id, status, current_stage, event_url, created_at]
+      properties:
+        task_id:
+          type: string
+        session_id:
+          type: string
+        trace_id:
+          type: string
+        status:
+          type: string
+          enum: [running]
+        current_stage:
+          type: string
+          enum: [cloning]
+        event_url:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    CreateTaskResponseEnvelope:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/CreateTaskData"
+        trace_id:
+          type: string
+
+    StopTaskData:
+      type: object
+      required: [task_id, stop_requested, trace_id]
+      properties:
+        task_id:
+          type: string
+        stop_requested:
+          type: boolean
+        trace_id:
+          type: string
+
+    StopTaskResponseEnvelope:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/StopTaskData"
+        trace_id:
+          type: string
+
+    RerunTaskData:
+      type: object
+      required: [source_task_id, task_id, session_id, status, current_stage, event_url, created_at]
+      properties:
+        source_task_id:
+          type: string
+        task_id:
+          type: string
+        session_id:
+          type: string
+        status:
+          type: string
+          enum: [running]
+        current_stage:
+          type: string
+          enum: [cloning]
+        event_url:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    RerunTaskResponseEnvelope:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/RerunTaskData"
+        trace_id:
+          type: string
+
+    ErrorResponse:
+      type: object
+      required: [code, message, details, trace_id]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          nullable: true
+          type: object
+          additionalProperties: true
+        trace_id:
+          type: string
+
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string

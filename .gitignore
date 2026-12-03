@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+backend/.python/
+
+# 运行产物
+backend/workspaces/
+
+# 环境变量与密钥
+.env
+backend/.env
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 工具与演示产物
+.trae/
+.trae-html-share-packages/
+.screenshots/

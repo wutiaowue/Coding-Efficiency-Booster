@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>编码提效助手</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">CA</div>
+        <div>
+          <div class="brand-title">编码提效助手</div>
+          <div class="brand-sub">五智能体 · 代码改动流水线</div>
+        </div>
+      </div>
+
+      <button class="btn btn-primary new-session" id="newSessionBtn">+ 新建会话</button>
+
+      <div class="search-box">
+        <input id="sessionSearch" type="search" placeholder="搜索会话标题或仓库" autocomplete="off" />
+      </div>
+
+      <div class="session-list" id="sessionList"></div>
+
+      <div class="sidebar-foot">
+        <div class="memory-note">会话存于后端进程内存：刷新页面可恢复，服务重启后清空。</div>
+        <div class="server-time" id="serverTime"></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="chips" id="envChips"></div>
+        <div class="topbar-actions">
+          <span class="chip chip-stream" id="connState">未连接</span>
+          <button class="btn btn-ghost" id="settingsBtn" type="button">运行配置</button>
+          <div class="theme-switch" id="themeSwitch" role="group" aria-label="主题">
+            <button type="button" data-theme-value="light">Light</button>
+            <button type="button" data-theme-value="dark">Dark</button>
+            <button type="button" data-theme-value="system">System</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="banner hidden" id="banner"></div>
+
+      <section class="content" id="mainContent">
+        <div id="inputHost"></div>
+        <div id="tasksHost"></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal hidden" id="settingsModal" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>运行配置</h2>
+        <button class="btn btn-ghost" data-action="close-settings" type="button">关闭</button>
+      </div>
+      <p class="modal-tip">仅对当前进程生效，只影响后续任务；重启后恢复 <code>.env</code> 默认值。</p>
+      <form id="settingsForm" class="settings-form">
+        <label>最大重试轮次 <span class="hint">1–3</span>
+          <input name="max_retry_rounds" type="number" min="1" max="3" required />
+        </label>
+        <label>上下文文件上限 <span class="hint">5–50</span>
+          <input name="max_context_files" type="number" min="5" max="50" required />
+        </label>
+        <label>克隆超时（秒） <span class="hint">30–600</span>
+          <input name="clone_timeout_sec" type="number" min="30" max="600" required />
+        </label>
+        <label>单轮容器超时（秒） <span class="hint">60–1800</span>
+          <input name="container_timeout_sec" type="number" min="60" max="1800" required />
+        </label>
+        <label>任务总超时（秒） <span class="hint">60–3600，且 ≥ 单轮容器超时</span>
+          <input name="task_timeout_sec" type="number" min="60" max="3600" required />
+        </label>
+        <div class="form-error hidden" id="settingsError"></div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" type="button" data-action="close-settings">取消</button>
+          <button class="btn btn-primary" type="submit">保存配置</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal hidden" id="confirmModal" role="dialog" aria-modal="true">
+    <div class="modal-card modal-small">
+      <h2 id="confirmTitle">确认操作</h2>
+      <p id="confirmMessage"></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="confirmCancel" type="button">取消</button>
+        <button class="btn btn-danger" id="confirmOk" type="button">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

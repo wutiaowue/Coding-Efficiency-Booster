@@ -5,9 +5,14 @@ from app.sessions.models import TaskRecord
 from app.sessions.store import MemoryStore
 
 
+_taskCounter = 0
+
+
 def makeTask(sessionId: str, requirement: str = "修复空输入缺陷并补充测试") -> TaskRecord:
+    global _taskCounter
+    _taskCounter += 1
     return TaskRecord(
-        id=f"task_{requirement[:4]}_{len(requirement)}",
+        id=f"task_test_{_taskCounter}",
         session_id=sessionId,
         trace_id="trc_test",
         repo_url="https://github.com/pallets/click",

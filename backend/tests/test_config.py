@@ -1,4 +1,7 @@
+import pytest
+
 from app.config import AppSettings, SettingsService
+from app.core.errors import ApiError
 
 
 def makeSettings() -> AppSettings:
@@ -22,35 +25,24 @@ async def testUpdateLimitsMergesPartial():
 
 async def testUpdateLimitsRejectsTaskTimeoutBelowContainer():
     service = SettingsService(makeSettings())
-    try:
-        await service.updateLimits({"container_timeout_sec": 600, "task_timeout_sec": 300})
-    except Exception as exc:  # ApiError
-        assert getattr(exc, "code", "") == "VALIDATION_ERROR"
-    else:
-        raise AssertionError("应当拒绝 task_timeout_sec < container_timeout_sec")
+    with pytest.raises(ApiError) as excInfo:
+        await service.updateLimits(
+            {"container_timeout_sec": 600, "task_timeout_sec": 300}
+        )
+    assert excInfo.value.code == "VALIDATION_ERROR"
 
 
 def testStartupValidationRejectsNonLoopbackHost():
     from app.core.runtime import validateStartup
 
-    settings = makeSettings()
-    settings.app_host = "0.0.0.0"
-    try:
+    settings = makeSettings().model_copy(update={"app_host": "0.0.0.0"})
+    with pytest.raises(RuntimeError, match="回环"):
         validateStartup(settings)
-    except RuntimeError as exc:
-        assert "回环" in str(exc)
-    else:
-        raise AssertionError("非回环地址应阻止启动")
 
 
 def testStartupValidationRejectsMissingApiKey():
     from app.core.runtime import validateStartup
 
-    settings = makeSettings()
-    settings.deepseek_api_key = "  "
-    try:
+    settings = makeSettings().model_copy(update={"deepseek_api_key": "  "})
+    with pytest.raises(RuntimeError, match="DEEPSEEK_API_KEY"):
         validateStartup(settings)
-    except RuntimeError as exc:
-        assert "DEEPSEEK_API_KEY" in str(exc)
-    else:
-        raise AssertionError("缺少 API Key 应阻止启动")

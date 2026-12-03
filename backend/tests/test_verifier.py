@@ -81,6 +81,8 @@ async def test_baseline_and_patch_pass(tmp_path: Path):
     assert verification["status"] == "PASS"
     assert verification["degraded"] is False
     assert verification["cmd"] == "python -m pytest -q"
+    assert len(docker.commands) == 2
+    assert all(command == ["python", "-m", "pytest", "-q"] for command in docker.commands)
 
 
 async def test_new_failure_causes_fail(tmp_path: Path):
@@ -92,6 +94,7 @@ async def test_new_failure_causes_fail(tmp_path: Path):
     await agent.prepare(task, tmp_path, lambda level, message: None)
     verification = await agent.verify(task, tmp_path, 1, lambda level, message: None)
     assert verification["status"] == "FAIL"
+    assert len(docker.commands) == 2
 
 
 async def test_baseline_env_failure_without_new_failure_passes_degraded(tmp_path: Path):
@@ -112,6 +115,7 @@ async def test_baseline_env_failure_without_new_failure_passes_degraded(tmp_path
     assert verification["status"] == "PASS"
     assert verification["degraded"] is True
     assert any("未引入新失败" in message for message in logs)
+    assert len(docker.commands) == 2
 
 
 async def test_baseline_env_failure_with_new_failure_fails(tmp_path: Path):
@@ -125,6 +129,7 @@ async def test_baseline_env_failure_with_new_failure_fails(tmp_path: Path):
     await agent.prepare(task, tmp_path, lambda level, message: None)
     verification = await agent.verify(task, tmp_path, 1, lambda level, message: None)
     assert verification["status"] == "FAIL"
+    assert len(docker.commands) == 2
 
 
 async def test_infra_error_from_baseline(tmp_path: Path):
@@ -133,12 +138,15 @@ async def test_infra_error_from_baseline(tmp_path: Path):
     agent = VerifierAgent(docker, makeSettings())
     prepared = await agent.prepare(makeTask(), tmp_path, lambda level, message: None)
     assert prepared["status"] == "INFRA_ERROR"
+    assert len(docker.commands) == 1
 
 
 async def test_infra_error_from_build(tmp_path: Path):
-    agent = VerifierAgent(FakeDocker(failBuild=True), makeSettings())
+    docker = FakeDocker(failBuild=True)
+    agent = VerifierAgent(docker, makeSettings())
     prepared = await agent.prepare(makeTask(), tmp_path, lambda level, message: None)
     assert prepared["status"] == "INFRA_ERROR"
+    assert len(docker.commands) == 0
 
 
 async def test_static_check_degraded_without_tests(tmp_path: Path):
@@ -175,6 +183,7 @@ async def test_baseline_collection_error_is_not_suppressed(tmp_path: Path):
 
     verification = await agent.verify(task, tmp_path, 1, lambda level, message: None)
     assert verification["status"] == "FAIL"
+    assert len(docker.commands) == 2
 
 
 async def test_unittest_failure_is_not_baseline_suppressed(tmp_path: Path):
@@ -188,3 +197,4 @@ async def test_unittest_failure_is_not_baseline_suppressed(tmp_path: Path):
     verification = await agent.verify(task, tmp_path, 1, lambda level, message: None)
     assert verification["status"] == "FAIL"
     assert task.test_kind == "unittest"
+    assert len(docker.commands) == 2

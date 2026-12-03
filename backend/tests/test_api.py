@@ -156,3 +156,29 @@ def test_malformed_json_returns_bad_request(client, keyFactory):
     )
     assert response.status_code == 400
     assert response.json()["code"] == "BAD_REQUEST"
+
+
+def test_sessions_pagination_and_limit_boundaries(client, keyFactory):
+    for _ in range(2):
+        created = client.post(
+            "/api/v1/sessions", json={}, headers={"Idempotency-Key": keyFactory()}
+        )
+        assert created.status_code == 201
+
+    first = client.get("/api/v1/sessions?limit=1")
+    assert first.status_code == 200
+    firstPayload = first.json()
+    assert len(firstPayload["data"]) == 1
+    assert firstPayload["pagination"]["has_more"] is True
+    cursor = firstPayload["pagination"]["next_cursor"]
+    assert cursor
+
+    second = client.get(f"/api/v1/sessions?limit=1&cursor={cursor}")
+    assert second.status_code == 200
+    assert len(second.json()["data"]) == 1
+    assert second.json()["data"][0]["id"] != firstPayload["data"][0]["id"]
+
+    for badLimit in ("0", "101", "abc"):
+        response = client.get(f"/api/v1/sessions?limit={badLimit}")
+        assert response.status_code == 422
+        assert response.json()["code"] == "VALIDATION_ERROR"

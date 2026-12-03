@@ -88,3 +88,33 @@ new file mode 100644
     ok, error = await checkAndApplyPatch(repo, newFileDiff)
     assert ok, error
     assert (repo / "new_test.py").exists()
+
+
+async def test_reject_miscounted_hunk_with_wrong_context(repo):
+    badDiff = VALID_DIFF.replace("@@ -1,2 +1,2 @@", "@@ -1,9 +1,9 @@").replace(
+        " def add(a, b):", " def subtract(a, b):"
+    )
+    ok, error = await checkAndApplyPatch(repo, badDiff)
+    assert not ok
+    assert error
+
+
+async def test_reject_absolute_path(repo):
+    badDiff = "--- /etc/passwd\n+++ /etc/passwd\n@@ -1 +1 @@\n-a\n+b\n"
+    ok, error = await checkAndApplyPatch(repo, badDiff)
+    assert not ok
+    assert "绝对路径" in error
+
+
+async def test_reject_backslash_traversal(repo):
+    badDiff = "--- a/..\\secret.py\n+++ b/..\\secret.py\n@@ -1 +1 @@\n-a\n+b\n"
+    ok, error = await checkAndApplyPatch(repo, badDiff)
+    assert not ok
+    assert "路径越界" in error
+
+
+async def test_reject_incomplete_diff(repo):
+    badDiff = "--- a/example.py\n@@ -1 +1 @@\n-a\n+b\n"
+    ok, error = await checkAndApplyPatch(repo, badDiff)
+    assert not ok
+    assert error

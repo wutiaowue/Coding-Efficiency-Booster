@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from app.core.utils import sanitizeForClient, truncate
@@ -31,15 +31,32 @@ def extractDiff(text: str) -> str:
 
 def validateDiffPaths(raw: str) -> list[str]:
     problems: list[str] = []
+    seen: set[str] = set()
     for line in raw.splitlines():
-        if line.startswith("+++ b/") or line.startswith("--- a/"):
-            path = line[6:].strip()
-            if path == "/dev/null":
+        if not (line.startswith("--- ") or line.startswith("+++ ")):
+            continue
+        rawPath = line[4:].split("\t", 1)[0].strip()
+        if rawPath == "/dev/null":
+            continue
+        if rawPath.startswith("a/") or rawPath.startswith("b/"):
+            rawPath = rawPath[2:]
+        path = rawPath.strip('"').strip()
+        if not path:
+            message = "空路径不允许"
+        else:
+            # Windows 反斜杠在 POSIX 下不是分隔符，先归一化再做越界判断
+            normalized = path.replace("\\", "/")
+            if "\x00" in normalized:
+                message = f"非法路径字符：{path}"
+            elif normalized.startswith("/") or DRIVE_PATTERN.match(normalized):
+                message = f"绝对路径不允许：{path}"
+            elif any(part == ".." for part in PurePosixPath(normalized).parts):
+                message = f"路径越界不允许：{path}"
+            else:
                 continue
-            if path.startswith("/") or DRIVE_PATTERN.match(path):
-                problems.append(f"绝对路径不允许：{path}")
-            elif ".." in Path(path).parts:
-                problems.append(f"路径越界不允许：{path}")
+        if message not in seen:
+            problems.append(message)
+            seen.add(message)
     return problems
 
 

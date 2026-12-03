@@ -415,6 +415,19 @@ function handleTerminal(task) {
 
 /* ---------------- 操作 ---------------- */
 
+function insertNewlineAtCursor(textarea) {
+  const start = textarea.selectionStart ?? textarea.value.length;
+  const end = textarea.selectionEnd ?? textarea.value.length;
+  const nextValue =
+    textarea.value.slice(0, start) + "\n" + textarea.value.slice(end);
+  if (nextValue.length > 2000) return;
+  textarea.value = nextValue;
+  const cursor = start + 1;
+  textarea.selectionStart = cursor;
+  textarea.selectionEnd = cursor;
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 async function submitTask() {
   if (state.submitting) return;
   const repoValue = document.getElementById("repoInput")?.value || "";
@@ -758,6 +771,18 @@ function bindEvents() {
   });
 
   document.addEventListener("keydown", (event) => {
+    if (event.target.id === "reqInput" && event.key === "Enter") {
+      if (event.isComposing) return;
+      // Enter 发起任务；Ctrl/Shift/Alt/Meta + Enter 显式插入换行
+      if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) {
+        event.preventDefault();
+        insertNewlineAtCursor(event.target);
+        return;
+      }
+      event.preventDefault();
+      submitTask();
+      return;
+    }
     if (event.key !== "Enter" && event.key !== " ") return;
     const item = event.target.closest?.(".session-item[data-action='select-session']");
     if (item) {

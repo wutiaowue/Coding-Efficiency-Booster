@@ -6,6 +6,12 @@
 
 首版为本地单进程应用：前端静态单页由 FastAPI 同源托管，会话与任务状态保存在进程内存，不依赖数据库、Redis 或消息队列。
 
+## 在线交互演示
+
+<https://wutiaowue.github.io/Coding-Efficiency-Booster/>
+
+该页面托管在 GitHub Pages，复用本项目的前端界面，用浏览器内存中的模拟数据演示完整链路（克隆 → 解析 → 定位 → 生成补丁 → 容器验证 → 语义审查）。它不连接真实仓库、DeepSeek 与 Docker，刷新后回到内置的示例任务；真实功能需按下方步骤在本地启动。
+
 ## 功能概览
 
 - 公开 GitHub Python 仓库校验与浅克隆。

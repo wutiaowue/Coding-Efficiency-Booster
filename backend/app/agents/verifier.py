@@ -1,4 +1,4 @@
-"""M5 容器验证 Agent：基线测试 + 补丁验证。"""
+"""M5 容器验证 Agent：基线测试 + 补丁验证（按语言适配）。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ from typing import Callable
 from app.config import AppSettings
 from app.core.utils import sanitizeForClient, utcNowIso
 from app.services.docker import DockerInfraError, DockerService, makeInfraVerification
-from app.services.search import detectTestFiles, iterPythonFiles
+from app.services.languages import LanguageProfile, detectLanguage, getProfile
+from app.services.search import iterSourceFiles
 from app.sessions.models import TaskRecord
 
 LogCallback = Callable[[str, str], None]
@@ -18,8 +19,10 @@ LogCallback = Callable[[str, str], None]
 FAILED_PATTERN = re.compile(r"^FAILED\s+(\S+)", re.MULTILINE)
 ERROR_PATTERN = re.compile(r"^ERROR\s+(\S+)", re.MULTILINE)
 
-STATIC_COMMAND = ["python", "-m", "compileall", "-q", "."]
-STATIC_COMMAND_TEXT = "python -m compileall -q ."
+UNSUPPORTED_MESSAGE = (
+    "UNSUPPORTED_LANGUAGE: 未识别到支持的语言构建文件"
+    "（支持 pom.xml / build.gradle / package.json / go.mod / pyproject.toml / requirements.txt）"
+)
 
 
 def parseFailures(output: str) -> set[str]:
@@ -44,6 +47,13 @@ class VerifierAgent:
         self._docker = dockerService
         self._settings = settings
 
+    def _profileFor(self, task: TaskRecord, repoDir: Path) -> LanguageProfile | None:
+        profile = getProfile(task.language)
+        if profile is not None:
+            return profile
+        detected = detectLanguage(repoDir)
+        return detected.profile if detected is not None else None
+
     async def prepare(
         self, task: TaskRecord, repoDir: Path, log: LogCallback
     ) -> dict:
@@ -54,13 +64,21 @@ class VerifierAgent:
                 "degraded": task.baseline_degraded,
             }
 
+        profile = self._profileFor(task, repoDir)
+        if profile is None:
+            log("err", UNSUPPORTED_MESSAGE)
+            return {"status": "UNSUPPORTED_LANGUAGE", "message": UNSUPPORTED_MESSAGE}
+
         containerTimeout = int(task.config_snapshot["container_timeout_sec"])
+        image = profile.image(self._settings)
         imageTag = task.image_tag
         if not imageTag:
-            log("info", "构建任务依赖镜像（依赖安装阶段允许联网）")
+            log("info", f"构建任务依赖镜像（语言：{profile.name}，基础镜像：{image}）")
             task.build_in_progress_since = time.monotonic()
             try:
-                imageTag = await self._docker.buildDepsImage(task.id, repoDir, containerTimeout)
+                imageTag = await self._docker.buildDepsImage(
+                    task.id, repoDir, containerTimeout, profile.dockerfile(image)
+                )
                 task.image_tag = imageTag
                 log("ok", "依赖镜像构建完成")
             except DockerInfraError as exc:
@@ -73,29 +91,22 @@ class VerifierAgent:
         else:
             log("info", "复用任务依赖镜像")
 
-        allFiles = iterPythonFiles(repoDir)
-        tests = detectTestFiles(allFiles)
-        if tests:
-            if await self._docker.hasPytest(imageTag):
-                task.test_kind = "pytest"
-                task.test_cmd = ["python", "-m", "pytest", "-q"]
-                task.test_cmd_text = "python -m pytest -q"
-            else:
-                task.test_kind = "unittest"
-                task.test_cmd = ["python", "-m", "unittest", "discover", "-v"]
-                task.test_cmd_text = "python -m unittest discover -v"
-        else:
-            task.test_kind = "static"
-            task.test_cmd = list(STATIC_COMMAND)
-            task.test_cmd_text = STATIC_COMMAND_TEXT
-
-        if task.test_kind == "static":
+        plan = await self._selectPlan(task, repoDir, profile, imageTag)
+        if plan is None:
+            task.test_kind = profile.staticPlan().kind
+            task.test_cmd = list(profile.staticPlan().command)
+            task.test_cmd_text = profile.staticPlan().text
             task.baseline_collected = True
             task.baseline_status = "PASS"
             task.baseline_degraded = True
             task.baseline_comparable = False
-            log("info", "TODO:DEGRADED: 未探测到测试命令，后续使用静态语法检查")
+            log("info", "TODO:DEGRADED: 未探测到测试命令，后续使用静态检查")
             return {"status": "PASS", "degraded": True}
+
+        task.test_kind = plan.kind
+        task.test_cmd = list(plan.command)
+        task.test_cmd_text = plan.text
+        task.baseline_comparable = plan.comparable
 
         log(
             "info",
@@ -120,9 +131,10 @@ class VerifierAgent:
         errors = parseErrors(result["stdout"])
         if task.test_kind == "pytest" and exitCode == 5 and not failures and not errors:
             # pytest 未收集到测试用例，降级为静态检查
-            task.test_kind = "static"
-            task.test_cmd = list(STATIC_COMMAND)
-            task.test_cmd_text = STATIC_COMMAND_TEXT
+            static = profile.staticPlan()
+            task.test_kind = static.kind
+            task.test_cmd = list(static.command)
+            task.test_cmd_text = static.text
             task.baseline_collected = True
             task.baseline_status = "PASS"
             task.baseline_degraded = True
@@ -147,9 +159,9 @@ class VerifierAgent:
                 "err",
                 "基线测试存在收集/环境错误，无法安全对比失败集合；补丁验证将按严格模式判定",
             )
-            snippet = sanitizeForClient(
-                (result["stdout"] or "") + "\n" + (result["stderr"] or ""), 2000
-            ).strip()
+            # Maven/Gradle 等工具把错误放在输出末尾，摘要取尾段更有诊断价值
+            combined = ((result["stdout"] or "") + "\n" + (result["stderr"] or "")).strip()
+            snippet = sanitizeForClient(combined[-2000:], 2000).strip()
             if snippet:
                 log("err", "基线测试错误摘要：\n" + snippet)
         else:
@@ -165,6 +177,20 @@ class VerifierAgent:
             "stdout": sanitizeForClient(result["stdout"], 4000),
             "stderr": sanitizeForClient(result["stderr"], 4000),
         }
+
+    async def _selectPlan(
+        self, task: TaskRecord, repoDir: Path, profile: LanguageProfile, imageTag: str
+    ):
+        """选择可执行的测试方案；无测试文件或命令不可用返回 None。"""
+        files = iterSourceFiles(repoDir, profile.sourceSuffixes)
+        hasTests = any(profile.isTestFile(path) for path in files)
+        if not hasTests:
+            return None
+        for plan in profile.testCandidates(repoDir):
+            if plan.requires == "pytest" and not await self._docker.hasPytest(imageTag):
+                continue
+            return plan
+        return None
 
     async def verify(
         self,
@@ -183,11 +209,21 @@ class VerifierAgent:
                     str(prepared.get("message") or "验证环境异常"),
                     prepared.get("log"),
                 )
+            if prepared.get("status") == "UNSUPPORTED_LANGUAGE":
+                return makeInfraVerification(
+                    roundNo,
+                    "准备验证环境",
+                    task.image_tag or "",
+                    str(prepared.get("message") or UNSUPPORTED_MESSAGE),
+                    None,
+                )
 
+        profile = self._profileFor(task, repoDir)
+        static = profile.staticPlan() if profile is not None else None
         containerTimeout = int(task.config_snapshot["container_timeout_sec"])
         imageTag = task.image_tag or ""
-        command = task.test_cmd or list(STATIC_COMMAND)
-        cmdText = task.test_cmd_text or STATIC_COMMAND_TEXT
+        command = task.test_cmd or (list(static.command) if static else [])
+        cmdText = task.test_cmd_text or (static.text if static else "")
         degraded = task.test_kind == "static"
 
         log("info", f"容器执行：{cmdText}（network=none，超时 {containerTimeout}s）")

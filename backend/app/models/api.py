@@ -69,6 +69,7 @@ class TaskSummary(BaseModel):
     requirement: str
     status: str
     current_stage: str
+    language: str | None = None
     created_at: str
     started_at: str | None = None
     ended_at: str | None = None

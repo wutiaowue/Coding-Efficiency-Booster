@@ -9,7 +9,8 @@ from app.core.utils import sanitizeForClient
 from app.prompts.templates import CODER_SYSTEM, buildCoderPrompt
 from app.services.diff import checkAndApplyPatch, extractDiff, parseDiffFiles
 from app.services.llm import LlmClient, LlmError
-from app.services.search import iterPythonFiles
+from app.services.languages import PythonProfile, getProfile
+from app.services.search import iterSourceFiles
 from app.sessions.models import TaskRecord
 
 
@@ -26,7 +27,8 @@ class CoderAgent:
     ) -> dict:
         lastError = ""
         lastRaw = ""
-        existingFiles = iterPythonFiles(repoDir)
+        profile = getProfile(task.language) or PythonProfile()
+        existingFiles = iterSourceFiles(repoDir, profile.sourceSuffixes)
         for attempt in range(2):
             extra = lastError if attempt > 0 else None
             prompt = buildCoderPrompt(

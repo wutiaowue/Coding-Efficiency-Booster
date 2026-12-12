@@ -10,7 +10,7 @@ from contextlib import suppress
 from app.agents.coder import CoderAgent
 from app.agents.context_builder import ContextBuilderAgent
 from app.agents.reviewer import ReviewerAgent
-from app.agents.verifier import VerifierAgent
+from app.agents.verifier import UNSUPPORTED_MESSAGE, VerifierAgent
 from app.config import SettingsService
 from app.core.errors import StageFailure, conflict, environmentUnavailable
 from app.core.events import TaskEventBus
@@ -18,6 +18,7 @@ from app.core.task_logging import TaskLogSink
 from app.core.utils import newId, sanitizeForClient, utcNowIso
 from app.services.docker import DockerService
 from app.services.llm import LlmClient, LlmError
+from app.services.languages import detectLanguage, getProfile
 from app.services.preflight import PreflightService
 from app.services.repo import (
     cloneRepo,
@@ -282,6 +283,16 @@ class TaskManager:
         task.workdir = repoDir.parent
         await cloneRepo(task.repo_url, repoDir, timeoutSec, task)
         task.branch = await getDefaultBranch(repoDir)
+        detected = detectLanguage(repoDir)
+        if detected is None:
+            raise StageFailure("cloning", UNSUPPORTED_MESSAGE)
+        task.language = detected.profile.id
+        self._logs.add(
+            task,
+            "info",
+            "cloning",
+            f"识别仓库主语言：{detected.profile.name}（依据 {detected.marker}）",
+        )
         self._finishStage(task, "cloning", f"仓库克隆完成（默认分支 {task.branch}）")
 
     async def _planStage(self, task: TaskRecord) -> None:
@@ -310,6 +321,9 @@ class TaskManager:
             "acceptance": [str(item) for item in acceptance][:8],
             "read_only": readOnly,
         }
+        language = getProfile(task.language)
+        if language is not None:
+            task.task_card["constraints"].append(f"仓库主语言：{language.name}（{language.id}）")
         task.last_event_id = self._events.publish(
             task.id,
             "task_card",
@@ -335,6 +349,7 @@ class TaskManager:
             task.requirement,
             gitLog,
             int(task.config_snapshot["max_context_files"]),
+            getProfile(task.language),
         )
         task.context = pack
         task.last_event_id = self._events.publish(

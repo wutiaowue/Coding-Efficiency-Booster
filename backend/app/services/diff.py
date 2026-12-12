@@ -11,6 +11,40 @@ from app.core.utils import sanitizeForClient, truncate
 
 DIFF_FENCE_PATTERN = re.compile(r"```(?:diff|patch)?\s*\n(.*?)```", re.DOTALL)
 DRIVE_PATTERN = re.compile(r"^[A-Za-z]:")
+HUNK_HEADER_PATTERN = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
+
+
+def _isPatchSectionStart(lines: list[str], index: int) -> bool:
+    line = lines[index]
+    if line.startswith("@@") or line.startswith("diff --git "):
+        return True
+    # 文件头只有紧跟 +++ 行时才认定为新文件段，避免误伤内容以 "-- " 开头的删除行
+    return line.startswith("--- ") and index + 1 < len(lines) and lines[index + 1].startswith("+++ ")
+
+
+def normalizeHunks(raw: str) -> str:
+    """按 hunk 实际内容重算行数，容忍模型写错的 @@ 头（行号保留，交给 git 定位）。"""
+    lines = raw.splitlines()
+    output: list[str] = []
+    index = 0
+    while index < len(lines):
+        header = HUNK_HEADER_PATTERN.match(lines[index])
+        if header is None:
+            output.append(lines[index])
+            index += 1
+            continue
+        oldStart, newStart, tail = header.group(1), header.group(3), header.group(5)
+        index += 1
+        body: list[str] = []
+        while index < len(lines) and not _isPatchSectionStart(lines, index):
+            body.append(lines[index])
+            index += 1
+        oldCount = sum(1 for item in body if item.startswith((" ", "-")))
+        newCount = sum(1 for item in body if item.startswith((" ", "+")))
+        output.append(f"@@ -{oldStart},{oldCount} +{newStart},{newCount} @@{tail}")
+        output.extend(body)
+    normalized = "\n".join(output)
+    return normalized + "\n" if raw.endswith("\n") else normalized
 
 
 def extractDiff(text: str) -> str:
@@ -86,8 +120,8 @@ def parseDiffFiles(raw: str) -> list[dict[str, Any]]:
 
 
 async def _runGitApply(repoDir: Path, patchFile: Path, checkOnly: bool) -> tuple[int, str]:
-    # --recount 容忍模型生成 hunk 行数不准，但仍要求上下文可匹配
-    args = ["git", "-C", str(repoDir), "apply", "--recount"]
+    # 行数已由 normalizeHunks 重算；不能用 --recount，它会把多文件补丁的 ---/+++ 行误算进行数
+    args = ["git", "-C", str(repoDir), "apply"]
     if checkOnly:
         args.append("--check")
     args.append(str(patchFile))
@@ -134,7 +168,9 @@ async def checkAndApplyPatch(repoDir: Path, raw: str) -> tuple[bool, str]:
             "请改为生成修改现有文件的 diff，或使用新的文件路径。",
         )
     patchFile = repoDir.parent / f".patch-{abs(hash(raw))}.diff"
-    patchFile.write_text(raw if raw.endswith("\n") else raw + "\n", encoding="utf-8")
+    normalized = normalizeHunks(raw)
+    with open(patchFile, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(normalized if normalized.endswith("\n") else normalized + "\n")
     try:
         checkCode, checkErr = await _runGitApply(repoDir, patchFile, checkOnly=True)
         if checkCode != 0:

@@ -108,6 +108,7 @@ class SqliteStore:
             repo_url=row["repo_url"],
             requirement=row["requirement"],
             config_snapshot=_load(row["config_json"], {}) or {},
+            language=row["language"],
             status=row["status"],
             current_stage=row["current_stage"],
             created_at=row["created_at"],
@@ -149,6 +150,7 @@ class SqliteStore:
             "repo_url": task.repo_url,
             "requirement": task.requirement,
             "config_json": _dump(task.config_snapshot) or "{}",
+            "language": task.language,
             "status": task.status,
             "current_stage": task.current_stage,
             "created_at": task.created_at,
@@ -193,8 +195,8 @@ class SqliteStore:
         session = self.requireSession(sessionId)
         taskRows = self._rows(
             """
-            SELECT t.id, t.session_id, t.trace_id, t.repo_url, t.requirement, t.status,
-                   t.current_stage, t.created_at, t.started_at, t.ended_at, t.duration_ms,
+            SELECT t.id, t.session_id, t.trace_id, t.repo_url, t.requirement, t.language,
+                   t.status, t.current_stage, t.created_at, t.started_at, t.ended_at, t.duration_ms,
                    t.last_message, t.last_event_id
               FROM session_tasks st
               JOIN tasks t ON t.id = st.task_id
@@ -210,6 +212,7 @@ class SqliteStore:
                 "trace_id": row["trace_id"],
                 "repo_url": row["repo_url"],
                 "requirement": row["requirement"],
+                "language": row["language"],
                 "status": row["status"],
                 "current_stage": row["current_stage"],
                 "created_at": row["created_at"],

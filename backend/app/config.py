@@ -48,6 +48,14 @@ class AppSettings(BaseSettings):
 
     workspace_root: str = "./workspaces"
     db_path: str = "./data/app.db"
+
+    # 多语言验证镜像（可用环境变量覆盖，默认与 PRD 8.1 一致）
+    image_python: str = "python:3.12-slim"
+    image_node: str = "node:20-slim"
+    image_go: str = "golang:1.22"
+    image_java_maven: str = "maven:3.9-eclipse-temurin-17"
+    image_java_gradle: str = "gradle:8.10-jdk17"
+
     container_cpu_limit: float = Field(default=1.0, gt=0, le=8)
     container_mem_limit: str = "1g"
     container_pids_limit: int = Field(default=256, ge=32, le=4096)

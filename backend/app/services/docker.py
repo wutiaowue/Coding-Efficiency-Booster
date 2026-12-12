@@ -12,24 +12,21 @@ from app.config import AppSettings
 from app.core.utils import utcNowIso
 
 IGNORE_PATTERNS = shutil.ignore_patterns(
-    ".git", "__pycache__", "*.pyc", ".venv", "venv", "env", ".tox", ".mypy_cache", ".pytest_cache"
+    ".git",
+    "__pycache__",
+    "*.pyc",
+    ".venv",
+    "venv",
+    "env",
+    ".tox",
+    ".mypy_cache",
+    ".pytest_cache",
+    "node_modules",
+    ".next",
+    "coverage",
+    "target",
+    ".gradle",
 )
-
-DOCKERFILE_TEMPLATE = """FROM python:3.12-slim
-ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
-RUN apt-get update \\
- && apt-get install -y --no-install-recommends less \\
- && rm -rf /var/lib/apt/lists/*
-WORKDIR /workspace
-COPY repo/ /workspace/
-RUN python -m pip install -U pip setuptools wheel pytest \\
- && if [ -f requirements.txt ]; then pip install -r requirements.txt; fi \\
- && if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi \\
- && if [ -f requirements_dev.txt ]; then pip install -r requirements_dev.txt; fi \\
- && if [ -f requirements-test.txt ]; then pip install -r requirements-test.txt; fi \\
- && if [ -f pyproject.toml ] || [ -f setup.py ]; then pip install -e . || pip install .; fi \\
- && if [ -f pyproject.toml ]; then (pip install --group tests || pip install --group test || pip install --group dev || pip install -e ".[test]" || pip install -e ".[tests]" || pip install -e ".[dev]" || true); fi
-"""
 
 
 class DockerInfraError(Exception):
@@ -176,7 +173,9 @@ class DockerService:
     def __init__(self, settings: AppSettings) -> None:
         self._settings = settings
 
-    async def buildDepsImage(self, taskId: str, repoDir: Path, timeoutSec: int) -> str:
+    async def buildDepsImage(
+        self, taskId: str, repoDir: Path, timeoutSec: int, dockerfile: str
+    ) -> str:
         tag = f"coding-assistant-deps:{taskId}".lower()
         buildContext = repoDir.parent / ".docker-context"
         if buildContext.exists():
@@ -184,10 +183,11 @@ class DockerService:
         await asyncio.to_thread(
             shutil.copytree, repoDir, buildContext / "repo", False, IGNORE_PATTERNS
         )
-        (buildContext / "Dockerfile").write_text(DOCKERFILE_TEMPLATE, encoding="utf-8")
+        (buildContext / "Dockerfile").write_text(dockerfile, encoding="utf-8")
         try:
+            # 多语言镜像首次构建需要下载依赖（Maven/Gradle 可能耗时数分钟），放宽构建超时
             _, logs = await asyncio.to_thread(
-                _buildImageSync, buildContext, tag, max(timeoutSec, 600)
+                _buildImageSync, buildContext, tag, max(timeoutSec, 1800)
             )
             return tag
         finally:

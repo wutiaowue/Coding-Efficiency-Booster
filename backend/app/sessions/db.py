@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     repo_url TEXT NOT NULL,
     requirement TEXT NOT NULL,
     config_json TEXT NOT NULL,
+    language TEXT,
     status TEXT NOT NULL,
     current_stage TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -77,6 +78,14 @@ CREATE TABLE IF NOT EXISTS app_meta (
 """
 
 
+def _ensureColumns(connection: sqlite3.Connection) -> None:
+    """为历史库补齐新增列（SQLite 不支持 IF NOT EXISTS 加列）。"""
+    taskColumns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
+    if "language" not in taskColumns:
+        connection.execute("ALTER TABLE tasks ADD COLUMN language TEXT")
+        connection.commit()
+
+
 def connectDb(dbPath: Path) -> sqlite3.Connection:
     """建立连接并确保表结构存在；WAL 模式兼顾读写并发与写入成本。"""
     dbPath.parent.mkdir(parents=True, exist_ok=True)
@@ -86,5 +95,6 @@ def connectDb(dbPath: Path) -> sqlite3.Connection:
     connection.execute("PRAGMA synchronous=NORMAL")
     connection.execute("PRAGMA busy_timeout=5000")
     connection.executescript(SCHEMA_SQL)
+    _ensureColumns(connection)
     connection.commit()
     return connection

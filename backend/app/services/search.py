@@ -28,11 +28,17 @@ TOKEN_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{1,}")
 CJK_PATTERN = re.compile(r"[\u4e00-\u9fff]{2,}")
 MAX_READ_BYTES = 256 * 1024
 MAX_CONTEXT_CHARS = 60000
+# 关键词未命中时的兜底窗口：小文件给全文，大文件给首尾两段，避免模型误判文件边界
+FALLBACK_FULL_FILE_LINES = 200
+FALLBACK_EDGE_LINES = 80
 
 
-def iterPythonFiles(repoDir: Path) -> list[str]:
+def iterSourceFiles(repoDir: Path, suffixes: tuple[str, ...]) -> list[str]:
+    """按语言后缀遍历源码文件（跳过依赖与构建产物目录）。"""
     results: list[str] = []
-    for path in repoDir.rglob("*.py"):
+    for path in repoDir.rglob("*"):
+        if not path.is_file() or path.suffix not in suffixes:
+            continue
         relative = path.relative_to(repoDir)
         if any(part in EXCLUDED_DIRS for part in relative.parts):
             continue
@@ -68,22 +74,10 @@ def scoreFiles(repoDir: Path, files: list[str], tokens: set[str]) -> list[tuple[
     return scored
 
 
-def detectTestFiles(files: list[str]) -> list[str]:
-    tests = [
-        path
-        for path in files
-        if Path(path).name.startswith("test_")
-        or Path(path).name.endswith("_test.py")
-        or "tests/" in path
-        or path.startswith("tests/")
-    ]
-    return tests
-
-
-def buildFileTree(files: list[str], limit: int = 200) -> str:
+def buildFileTree(files: list[str], label: str = "源码", limit: int = 200) -> str:
     if not files:
-        return "（仓库中未找到 Python 文件）"
-    lines = ["仓库 Python 文件概览（最多展示 %d 个）：" % limit]
+        return f"（仓库中未找到可识别的{label}文件）"
+    lines = [f"仓库{label}文件概览（最多展示 {limit} 个）："]
     lines.extend(f"- {path}" for path in files[:limit])
     if len(files) > limit:
         lines.append(f"- …… 其余 {len(files) - limit} 个文件省略")
@@ -101,7 +95,9 @@ def _matchingLineNumbers(lines: list[str], tokens: set[str]) -> list[int]:
 
 def _mergeRanges(matched: list[int], totalLines: int) -> list[tuple[int, int]]:
     if not matched:
-        return [(0, min(totalLines, 60))]
+        if totalLines <= FALLBACK_FULL_FILE_LINES:
+            return [(0, totalLines)] if totalLines else []
+        return [(0, FALLBACK_EDGE_LINES), (totalLines - FALLBACK_EDGE_LINES, totalLines)]
     ranges: list[tuple[int, int]] = []
     for lineNo in matched:
         start = max(0, lineNo - 8)
@@ -116,7 +112,7 @@ def _mergeRanges(matched: list[int], totalLines: int) -> list[tuple[int, int]]:
 
 
 def buildContextFiles(
-    repoDir: Path, selected: list[str], tokens: set[str]
+    repoDir: Path, selected: list[str], tokens: set[str], profile: Any
 ) -> tuple[list[dict[str, Any]], str]:
     files: list[dict[str, Any]] = []
     callGraphLines: list[str] = []
@@ -137,7 +133,7 @@ def buildContextFiles(
             snippetLines.append("      | ...")
         snippet = truncate("\n".join(snippetLines), 8000)
         usedChars += len(snippet)
-        role = "test" if relative in detectTestFiles(selected) else "source"
+        role = "test" if profile.isTestFile(relative) else "source"
         files.append(
             {
                 "path": relative,
@@ -146,11 +142,38 @@ def buildContextFiles(
                 "snippet": snippet,
             }
         )
-        callGraphLines.append(_describeSymbols(relative, text))
+        callGraphLines.append(_describeSymbols(relative, text, profile.id))
     return files, truncate("\n".join(callGraphLines), 4000)
 
 
-def _describeSymbols(relative: str, text: str) -> str:
+GO_SYMBOL = re.compile(r"^func\s+(?:\([^)]*\)\s*)?(\w+)", re.MULTILINE)
+JS_SYMBOL = re.compile(
+    r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|class)\s+(\w+)"
+    r"|^(?:export\s+)?const\s+(\w+)\s*=",
+    re.MULTILINE,
+)
+JAVA_SYMBOL = re.compile(r"^[ \t]*(?:public|protected|private)?\s*(?:final\s+)?(?:class|interface|enum|record)\s+(\w+)", re.MULTILINE)
+IMPORT_LINE = re.compile(r"^\s*(?:import|from|require\(|const\s+\w+\s*=\s*require)", re.MULTILINE)
+
+
+def _describeSymbols(relative: str, text: str, languageId: str) -> str:
+    if languageId == "python":
+        return _describePythonSymbols(relative, text)
+    if languageId == "go":
+        names = GO_SYMBOL.findall(text)
+    elif languageId == "node":
+        names = [item for group in JS_SYMBOL.findall(text) for item in group if item]
+    elif languageId in {"java-maven", "java-gradle"}:
+        names = JAVA_SYMBOL.findall(text)
+    else:
+        names = []
+    imports = IMPORT_LINE.findall(text)
+    importsText = ", ".join(imports[:8]) if imports else "无"
+    functionsText = ", ".join(names[:8]) if names else "无"
+    return f"- {relative}: 定义[{functionsText}]; 导入[{importsText}]"
+
+
+def _describePythonSymbols(relative: str, text: str) -> str:
     try:
         tree = ast.parse(text)
     except SyntaxError:

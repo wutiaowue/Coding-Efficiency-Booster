@@ -22,7 +22,8 @@ class FakeDocker:
         self.failBuild = failBuild
         self.commands = []
 
-    async def buildDepsImage(self, taskId, repoDir, timeoutSec):
+    async def buildDepsImage(self, taskId, repoDir, timeoutSec, dockerfile):
+        self.dockerfile = dockerfile
         if self.failBuild:
             raise DockerInfraError("依赖镜像构建失败", "pip install failed")
         return f"fake:{taskId}"
@@ -40,7 +41,7 @@ class FakeDocker:
         return item
 
 
-def makeTask() -> TaskRecord:
+def makeTask(language: str | None = "python") -> TaskRecord:
     return TaskRecord(
         id="task_test",
         session_id="sess_test",
@@ -54,6 +55,7 @@ def makeTask() -> TaskRecord:
             "container_timeout_sec": 60,
             "task_timeout_sec": 900,
         },
+        language=language,
     )
 
 

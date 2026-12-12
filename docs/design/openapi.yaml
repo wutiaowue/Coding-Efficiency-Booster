@@ -859,6 +859,10 @@ components:
           type: string
         requirement:
           type: string
+        language:
+          type: string
+          nullable: true
+          enum: [python, node, go, java-maven, java-gradle]
         status:
           type: string
           enum: [running, done, failed, stopped]

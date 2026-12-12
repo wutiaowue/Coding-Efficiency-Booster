@@ -78,6 +78,7 @@ class TaskRecord:
     repo_url: str
     requirement: str
     config_snapshot: dict[str, int]
+    language: str | None = None
     status: str = "running"
     current_stage: str = "cloning"
     created_at: str = field(default_factory=utcNowIso)
@@ -131,6 +132,7 @@ class TaskRecord:
             "duration_ms": self.duration_ms,
             "last_message": self.last_message,
             "last_event_id": self.last_event_id,
+            "language": self.language,
         }
 
     def toDetail(self) -> dict[str, Any]:

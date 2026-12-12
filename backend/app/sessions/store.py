@@ -1,15 +1,22 @@
-"""进程内会话与任务存储（服务重启即清空）。"""
+"""SQLite 持久化的会话、任务、日志与事件存储（服务重启不丢数据）。"""
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import binascii
+import json
+import sqlite3
+import threading
+from pathlib import Path
 from typing import Any
 
 from app.core.errors import badRequest, conflict, notFound
 from app.core.utils import newId, utcNowIso
+from app.sessions.db import connectDb
 from app.sessions.models import DraftRecord, SessionRecord, TaskRecord
+
+LIMITS_META_KEY = "editable_limits"
+INTERRUPTED_REASON = "服务重启导致任务中断，请重新运行"
 
 
 def encodeCursor(offset: int) -> str:
@@ -33,124 +40,488 @@ def decodeCursor(cursor: str | None) -> int:
         raise badRequest("cursor 不合法") from exc
 
 
-class MemoryStore:
-    def __init__(self, maxTasksPerSession: int) -> None:
-        self._sessions: dict[str, SessionRecord] = {}
-        self._tasks: dict[str, TaskRecord] = {}
+def _dump(value: Any) -> str | None:
+    if value is None:
+        return None
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _load(raw: str | None, default: Any = None) -> Any:
+    if raw is None:
+        return default
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return default
+
+
+class SqliteStore:
+    def __init__(
+        self,
+        dbPath: Path,
+        *,
+        maxTasksPerSession: int,
+        maxLogsPerTask: int,
+        maxEventsPerTask: int,
+    ) -> None:
+        self._db: sqlite3.Connection = connectDb(dbPath)
         self._maxTasksPerSession = maxTasksPerSession
-        self._lock = asyncio.Lock()
+        self._maxLogsPerTask = maxLogsPerTask
+        self._maxEventsPerTask = maxEventsPerTask
+        self._lock = threading.Lock()
+
+    # ---------- 内部工具 ----------
+
+    def _rows(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
+        return list(self._db.execute(sql, params).fetchall())
+
+    def _row(self, sql: str, params: tuple = ()) -> sqlite3.Row | None:
+        return self._db.execute(sql, params).fetchone()
+
+    def _taskIds(self, sessionId: str) -> list[str]:
+        rows = self._rows(
+            "SELECT task_id FROM session_tasks WHERE session_id = ? ORDER BY position DESC",
+            (sessionId,),
+        )
+        return [row["task_id"] for row in rows]
+
+    def _toSession(self, row: sqlite3.Row) -> SessionRecord:
+        draft = _load(row["draft_json"], {}) or {}
+        return SessionRecord(
+            id=row["id"],
+            title=row["title"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            draft=DraftRecord(
+                repo_url=draft.get("repo_url", ""),
+                requirement=draft.get("requirement", ""),
+                updated_at=draft.get("updated_at") or row["updated_at"],
+            ),
+            task_ids=self._taskIds(row["id"]),
+        )
+
+    def _toTask(self, row: sqlite3.Row, *, withLogs: bool) -> TaskRecord:
+        task = TaskRecord(
+            id=row["id"],
+            session_id=row["session_id"],
+            trace_id=row["trace_id"],
+            repo_url=row["repo_url"],
+            requirement=row["requirement"],
+            config_snapshot=_load(row["config_json"], {}) or {},
+            status=row["status"],
+            current_stage=row["current_stage"],
+            created_at=row["created_at"],
+            started_at=row["started_at"],
+            ended_at=row["ended_at"],
+            duration_ms=row["duration_ms"],
+            last_message=row["last_message"],
+            last_event_id=row["last_event_id"],
+            stages=_load(row["stages_json"], []) or [],
+            task_card=_load(row["task_card_json"], None),
+            context=_load(row["context_json"], None),
+            diffs=_load(row["diffs_json"], []) or [],
+            verifications=_load(row["verifications_json"], []) or [],
+            review=_load(row["review_json"], None),
+            failure=_load(row["failure_json"], None),
+            logs_truncated=bool(row["logs_truncated"]),
+        )
+        if withLogs:
+            logRows = self._rows(
+                "SELECT at, stage, level, message FROM task_logs WHERE task_id = ? ORDER BY seq",
+                (task.id,),
+            )
+            task.logs = [
+                {
+                    "at": log["at"],
+                    "stage": log["stage"],
+                    "level": log["level"],
+                    "message": log["message"],
+                }
+                for log in logRows
+            ]
+        return task
+
+    def _taskParams(self, task: TaskRecord) -> dict[str, Any]:
+        return {
+            "id": task.id,
+            "session_id": task.session_id,
+            "trace_id": task.trace_id,
+            "repo_url": task.repo_url,
+            "requirement": task.requirement,
+            "config_json": _dump(task.config_snapshot) or "{}",
+            "status": task.status,
+            "current_stage": task.current_stage,
+            "created_at": task.created_at,
+            "started_at": task.started_at,
+            "ended_at": task.ended_at,
+            "duration_ms": task.duration_ms,
+            "last_message": task.last_message,
+            "last_event_id": task.last_event_id,
+            "stages_json": _dump(task.stages) or "[]",
+            "task_card_json": _dump(task.task_card),
+            "context_json": _dump(task.context),
+            "diffs_json": _dump(task.diffs) or "[]",
+            "verifications_json": _dump(task.verifications) or "[]",
+            "review_json": _dump(task.review),
+            "failure_json": _dump(task.failure),
+            "logs_truncated": 1 if task.logs_truncated else 0,
+        }
 
     # ---------- 读取 ----------
 
     def getSession(self, sessionId: str) -> SessionRecord | None:
-        return self._sessions.get(sessionId)
+        row = self._row("SELECT * FROM sessions WHERE id = ?", (sessionId,))
+        return self._toSession(row) if row is not None else None
 
     def getTask(self, taskId: str) -> TaskRecord | None:
-        return self._tasks.get(taskId)
+        row = self._row("SELECT * FROM tasks WHERE id = ?", (taskId,))
+        return self._toTask(row, withLogs=True) if row is not None else None
 
     def requireSession(self, sessionId: str) -> SessionRecord:
-        session = self._sessions.get(sessionId)
+        session = self.getSession(sessionId)
         if session is None:
             raise notFound("session", sessionId)
         return session
 
     def requireTask(self, taskId: str) -> TaskRecord:
-        task = self._tasks.get(taskId)
+        task = self.getTask(taskId)
         if task is None:
             raise notFound("task", taskId)
         return task
 
     def getSessionDetail(self, sessionId: str) -> dict[str, Any]:
         session = self.requireSession(sessionId)
-        return session.toDetail(self._tasks)
+        taskRows = self._rows(
+            """
+            SELECT t.id, t.session_id, t.trace_id, t.repo_url, t.requirement, t.status,
+                   t.current_stage, t.created_at, t.started_at, t.ended_at, t.duration_ms,
+                   t.last_message, t.last_event_id
+              FROM session_tasks st
+              JOIN tasks t ON t.id = st.task_id
+             WHERE st.session_id = ?
+             ORDER BY st.position DESC
+            """,
+            (sessionId,),
+        )
+        tasks = [
+            {
+                "id": row["id"],
+                "session_id": row["session_id"],
+                "trace_id": row["trace_id"],
+                "repo_url": row["repo_url"],
+                "requirement": row["requirement"],
+                "status": row["status"],
+                "current_stage": row["current_stage"],
+                "created_at": row["created_at"],
+                "started_at": row["started_at"],
+                "ended_at": row["ended_at"],
+                "duration_ms": row["duration_ms"],
+                "last_message": row["last_message"],
+                "last_event_id": row["last_event_id"],
+            }
+            for row in taskRows
+        ]
+        running = next((task["id"] for task in tasks if task["status"] == "running"), None)
+        detail = {
+            "id": session.id,
+            "title": session.title,
+            "created_at": session.created_at,
+            "updated_at": session.updated_at,
+            "task_count": len(tasks),
+            "last_task_status": tasks[0]["status"] if tasks else None,
+            "running_task_id": running,
+        }
+        detail["draft"] = session.draft.toDict()
+        detail["tasks"] = tasks
+        return detail
 
     def findRunningTask(self) -> TaskRecord | None:
-        for task in self._tasks.values():
-            if task.status == "running":
-                return task
-        return None
+        row = self._row("SELECT * FROM tasks WHERE status = 'running' LIMIT 1")
+        return self._toTask(row, withLogs=False) if row is not None else None
 
     def listSessions(
         self, query: str | None, limit: int, cursor: str | None
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        sessions = sorted(self._sessions.values(), key=lambda item: item.updated_at, reverse=True)
+        where = ""
+        params: list[Any] = []
         if query:
-            needle = query.lower()
-            filtered: list[SessionRecord] = []
-            for session in sessions:
-                lastTask = self._tasks.get(session.task_ids[0]) if session.task_ids else None
-                haystacks = [session.title.lower()]
-                if lastTask is not None:
-                    haystacks.append(lastTask.repo_url.lower())
-                if any(needle in item for item in haystacks):
-                    filtered.append(session)
-            sessions = filtered
+            # SQLite 的 LIKE 对 ASCII 不区分大小写，中文按原样匹配
+            needle = f"%{query}%"
+            where = (
+                " WHERE s.title LIKE ? OR EXISTS ("
+                "  SELECT 1 FROM session_tasks st JOIN tasks t ON t.id = st.task_id"
+                "  WHERE st.session_id = s.id AND t.repo_url LIKE ?)"
+            )
+            params = [needle, needle]
 
         offset = decodeCursor(cursor)
-        page = sessions[offset : offset + limit]
-        hasMore = offset + limit < len(sessions)
-        nextCursor = encodeCursor(offset + limit) if hasMore else None
-        return (
-            [session.toSummary(self._tasks) for session in page],
-            {"next_cursor": nextCursor, "has_more": hasMore},
+        rows = self._rows(
+            f"""
+            SELECT s.id, s.title, s.created_at, s.updated_at,
+                   (SELECT COUNT(*) FROM session_tasks st WHERE st.session_id = s.id) AS task_count,
+                   (SELECT t.status FROM session_tasks st JOIN tasks t ON t.id = st.task_id
+                     WHERE st.session_id = s.id ORDER BY st.position DESC LIMIT 1) AS last_task_status,
+                   (SELECT t.id FROM session_tasks st JOIN tasks t ON t.id = st.task_id
+                     WHERE st.session_id = s.id AND t.status = 'running' LIMIT 1) AS running_task_id
+              FROM sessions s
+            {where}
+             ORDER BY s.updated_at DESC, s.created_at DESC
+             LIMIT ? OFFSET ?
+            """,
+            (*params, limit + 1, offset),
         )
+        hasMore = len(rows) > limit
+        page = rows[:limit]
+        items = [
+            {
+                "id": row["id"],
+                "title": row["title"],
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+                "task_count": row["task_count"],
+                "last_task_status": row["last_task_status"],
+                "running_task_id": row["running_task_id"],
+            }
+            for row in page
+        ]
+        nextCursor = encodeCursor(offset + limit) if hasMore else None
+        return items, {"next_cursor": nextCursor, "has_more": hasMore}
 
     # ---------- 写入 ----------
 
+    def _commit(self) -> None:
+        self._db.commit()
+
     async def createSession(self) -> SessionRecord:
-        async with self._lock:
+        with self._lock:
             now = utcNowIso()
+            draft = DraftRecord(repo_url="", requirement="", updated_at=now)
             session = SessionRecord(
                 id=newId("sess"),
                 title="新会话",
                 created_at=now,
                 updated_at=now,
-                draft=DraftRecord(repo_url="", requirement="", updated_at=now),
+                draft=draft,
             )
-            self._sessions[session.id] = session
+            self._db.execute(
+                "INSERT INTO sessions (id, title, created_at, updated_at, draft_json)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (session.id, session.title, now, now, _dump(draft.toDict())),
+            )
+            self._commit()
             return session
 
     async def updateDraft(self, sessionId: str, repoUrl: str, requirement: str) -> DraftRecord:
-        async with self._lock:
-            session = self._sessions.get(sessionId)
-            if session is None:
+        with self._lock:
+            if self._row("SELECT 1 FROM sessions WHERE id = ?", (sessionId,)) is None:
                 raise notFound("session", sessionId)
             now = utcNowIso()
-            session.draft = DraftRecord(repo_url=repoUrl, requirement=requirement, updated_at=now)
-            session.updated_at = now
-            return session.draft
+            draft = DraftRecord(repo_url=repoUrl, requirement=requirement, updated_at=now)
+            self._db.execute(
+                "UPDATE sessions SET draft_json = ?, updated_at = ? WHERE id = ?",
+                (_dump(draft.toDict()), now, sessionId),
+            )
+            self._commit()
+            return draft
 
     async def addTask(self, sessionId: str, task: TaskRecord) -> None:
-        async with self._lock:
-            session = self._sessions.get(sessionId)
-            if session is None:
+        with self._lock:
+            sessionRow = self._row("SELECT * FROM sessions WHERE id = ?", (sessionId,))
+            if sessionRow is None:
                 raise notFound("session", sessionId)
-            if len(session.task_ids) >= self._maxTasksPerSession:
+            countRow = self._row(
+                "SELECT COUNT(*) AS total, COALESCE(MAX(position), -1) AS maxPos"
+                " FROM session_tasks WHERE session_id = ?",
+                (sessionId,),
+            )
+            total = int(countRow["total"]) if countRow is not None else 0
+            if total >= self._maxTasksPerSession:
                 raise conflict(
                     "SESSION_TASK_LIMIT_REACHED",
                     f"会话任务数已达上限（{self._maxTasksPerSession}）",
                     {"session_id": sessionId, "limit": self._maxTasksPerSession},
                 )
-            session.task_ids.insert(0, task.id)
-            session.updated_at = task.created_at
-            if session.title == "新会话" and task.requirement.strip():
-                session.title = task.requirement.strip()[:24]
-            session.draft = DraftRecord(repo_url="", requirement="", updated_at=utcNowIso())
-            self._tasks[task.id] = task
+            nextPos = (int(countRow["maxPos"]) if countRow is not None else -1) + 1
+
+            params = self._taskParams(task)
+            columns = ", ".join(params.keys())
+            placeholders = ", ".join(f":{key}" for key in params)
+            self._db.execute(
+                f"INSERT INTO tasks ({columns}) VALUES ({placeholders})", params
+            )
+            self._db.execute(
+                "INSERT INTO session_tasks (session_id, task_id, position) VALUES (?, ?, ?)",
+                (sessionId, task.id, nextPos),
+            )
+
+            title = sessionRow["title"]
+            if title == "新会话" and task.requirement.strip():
+                title = task.requirement.strip()[:24]
+            draft = DraftRecord(repo_url="", requirement="", updated_at=utcNowIso())
+            self._db.execute(
+                "UPDATE sessions SET title = ?, updated_at = ?, draft_json = ? WHERE id = ?",
+                (title, task.created_at, _dump(draft.toDict()), sessionId),
+            )
+            self._commit()
+
+    def saveTask(self, task: TaskRecord) -> None:
+        """把任务最新快照写回数据库（阶段、补丁、验证、审查、终态）。"""
+        params = self._taskParams(task)
+        assignments = ", ".join(f"{key} = :{key}" for key in params if key != "id")
+        with self._lock:
+            self._db.execute(
+                f"UPDATE tasks SET {assignments} WHERE id = :id", params
+            )
+            self._commit()
 
     async def touchSession(self, sessionId: str) -> None:
-        async with self._lock:
-            session = self._sessions.get(sessionId)
-            if session is not None:
-                session.updated_at = utcNowIso()
+        with self._lock:
+            self._db.execute(
+                "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                (utcNowIso(), sessionId),
+            )
+            self._commit()
 
     async def deleteSession(self, sessionId: str) -> list[str]:
-        async with self._lock:
-            session = self._sessions.get(sessionId)
-            if session is None:
+        with self._lock:
+            if self._row("SELECT 1 FROM sessions WHERE id = ?", (sessionId,)) is None:
                 raise notFound("session", sessionId)
-            taskIds = list(session.task_ids)
-            del self._sessions[sessionId]
+            taskIds = self._taskIds(sessionId)
             for taskId in taskIds:
-                self._tasks.pop(taskId, None)
+                self._db.execute("DELETE FROM task_logs WHERE task_id = ?", (taskId,))
+                self._db.execute("DELETE FROM task_events WHERE task_id = ?", (taskId,))
+            self._db.execute(
+                "DELETE FROM tasks WHERE id IN (SELECT task_id FROM session_tasks WHERE session_id = ?)",
+                (sessionId,),
+            )
+            self._db.execute("DELETE FROM session_tasks WHERE session_id = ?", (sessionId,))
+            self._db.execute("DELETE FROM sessions WHERE id = ?", (sessionId,))
+            self._commit()
             return taskIds
+
+    # ---------- 日志与事件 ----------
+
+    def appendLog(self, task: TaskRecord, entry: dict[str, Any]) -> None:
+        with self._lock:
+            row = self._row(
+                "SELECT COALESCE(MAX(seq), 0) AS maxSeq FROM task_logs WHERE task_id = ?",
+                (task.id,),
+            )
+            seq = (int(row["maxSeq"]) if row is not None else 0) + 1
+            self._db.execute(
+                "INSERT INTO task_logs (task_id, seq, at, stage, level, message)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    task.id,
+                    seq,
+                    entry["at"],
+                    entry["stage"],
+                    entry["level"],
+                    entry["message"],
+                ),
+            )
+            if seq > self._maxLogsPerTask:
+                self._db.execute(
+                    "DELETE FROM task_logs WHERE task_id = ? AND seq <= ?",
+                    (task.id, seq - self._maxLogsPerTask),
+                )
+            self._db.execute(
+                "UPDATE tasks SET last_message = ? WHERE id = ?", (task.last_message, task.id)
+            )
+            self._commit()
+
+    def appendEvent(
+        self, taskId: str, eventId: int, eventType: str, payload: dict[str, Any]
+    ) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT OR REPLACE INTO task_events (task_id, event_id, type, payload_json)"
+                " VALUES (?, ?, ?, ?)",
+                (taskId, eventId, eventType, _dump(payload) or "{}"),
+            )
+            if eventId > self._maxEventsPerTask:
+                self._db.execute(
+                    "DELETE FROM task_events WHERE task_id = ? AND event_id <= ?",
+                    (taskId, eventId - self._maxEventsPerTask),
+                )
+            self._db.execute(
+                "UPDATE tasks SET last_event_id = ? WHERE id = ?", (eventId, taskId)
+            )
+            self._commit()
+
+    def maxEventId(self, taskId: str) -> int:
+        row = self._row(
+            "SELECT COALESCE(MAX(event_id), 0) AS maxId FROM task_events WHERE task_id = ?",
+            (taskId,),
+        )
+        return int(row["maxId"]) if row is not None else 0
+
+    def replayEvents(self, taskId: str, afterId: int) -> list[tuple[int, str, dict[str, Any]]]:
+        rows = self._rows(
+            "SELECT event_id, type, payload_json FROM task_events"
+            " WHERE task_id = ? AND event_id > ? ORDER BY event_id",
+            (taskId, afterId),
+        )
+        return [
+            (int(row["event_id"]), row["type"], _load(row["payload_json"], {}) or {})
+            for row in rows
+        ]
+
+    def dropTask(self, taskId: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM task_logs WHERE task_id = ?", (taskId,))
+            self._db.execute("DELETE FROM task_events WHERE task_id = ?", (taskId,))
+            self._commit()
+
+    # ---------- 启动恢复与配置 ----------
+
+    def markInterruptedTasks(self) -> list[str]:
+        """把上次进程异常退出时仍处于 running 的任务标记为失败。"""
+        with self._lock:
+            rows = self._rows("SELECT id, current_stage, stages_json FROM tasks WHERE status = 'running'")
+            if not rows:
+                return []
+            now = utcNowIso()
+            for row in rows:
+                stages = _load(row["stages_json"], []) or []
+                for item in stages:
+                    if item.get("stage") == row["current_stage"]:
+                        item["status"] = "failed"
+                        item["message"] = INTERRUPTED_REASON
+                        item["ended_at"] = now
+                failure = {
+                    "stage": row["current_stage"],
+                    "reason": INTERRUPTED_REASON,
+                    "last_log": None,
+                    "at": now,
+                }
+                self._db.execute(
+                    "UPDATE tasks SET status = 'failed', last_message = ?, failure_json = ?,"
+                    " stages_json = ?, ended_at = ? WHERE id = ?",
+                    (INTERRUPTED_REASON, _dump(failure), _dump(stages), now, row["id"]),
+                )
+                logRow = self._row(
+                    "SELECT COALESCE(MAX(seq), 0) AS maxSeq FROM task_logs WHERE task_id = ?",
+                    (row["id"],),
+                )
+                seq = (int(logRow["maxSeq"]) if logRow is not None else 0) + 1
+                self._db.execute(
+                    "INSERT INTO task_logs (task_id, seq, at, stage, level, message)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (row["id"], seq, now, row["current_stage"], "err", INTERRUPTED_REASON),
+                )
+            self._commit()
+            return [row["id"] for row in rows]
+
+    def getLimits(self) -> dict[str, Any] | None:
+        row = self._row("SELECT value FROM app_meta WHERE key = ?", (LIMITS_META_KEY,))
+        return _load(row["value"], None) if row is not None else None
+
+    def saveLimits(self, limits: dict[str, Any]) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO app_meta (key, value) VALUES (?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (LIMITS_META_KEY, _dump(limits) or "{}"),
+            )
+            self._commit()

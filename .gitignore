@@ -8,6 +8,7 @@ backend/.python/
 
 # 运行产物
 backend/workspaces/
+backend/data/
 
 # 环境变量与密钥
 .env

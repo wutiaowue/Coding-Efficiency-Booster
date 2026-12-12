@@ -2,6 +2,7 @@ import pytest
 
 from app.config import AppSettings, SettingsService
 from app.core.errors import ApiError
+from app.sessions.store import SqliteStore
 
 
 def makeSettings() -> AppSettings:
@@ -15,16 +16,25 @@ def makeSettings() -> AppSettings:
     )
 
 
-async def testUpdateLimitsMergesPartial():
-    service = SettingsService(makeSettings())
+def makeStore(tmpPath):
+    return SqliteStore(
+        tmpPath / "app.db",
+        maxTasksPerSession=50,
+        maxLogsPerTask=200,
+        maxEventsPerTask=200,
+    )
+
+
+async def testUpdateLimitsMergesPartial(tmp_path):
+    service = SettingsService(makeSettings(), makeStore(tmp_path))
     updated = await service.updateLimits({"max_retry_rounds": 2})
     assert updated["max_retry_rounds"] == 2
     assert updated["max_context_files"] == 20
     assert service.getSnapshot()["max_retry_rounds"] == 2
 
 
-async def testUpdateLimitsRejectsTaskTimeoutBelowContainer():
-    service = SettingsService(makeSettings())
+async def testUpdateLimitsRejectsTaskTimeoutBelowContainer(tmp_path):
+    service = SettingsService(makeSettings(), makeStore(tmp_path))
     with pytest.raises(ApiError) as excInfo:
         await service.updateLimits(
             {"container_timeout_sec": 600, "task_timeout_sec": 300}

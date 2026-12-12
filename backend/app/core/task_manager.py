@@ -28,7 +28,7 @@ from app.services.repo import (
 )
 from app.services.workspace import WorkspaceService
 from app.sessions.models import SessionRecord, TaskRecord
-from app.sessions.store import MemoryStore
+from app.sessions.store import SqliteStore
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ class TaskManager:
     def __init__(
         self,
         *,
-        store: MemoryStore,
+        store: SqliteStore,
         settingsService: SettingsService,
         eventBus: TaskEventBus,
         logSink: TaskLogSink,
@@ -211,6 +211,7 @@ class TaskManager:
     async def _runTaskSafely(self, task: TaskRecord) -> None:
         task.started_at = utcNowIso()
         task.started_monotonic = time.monotonic()
+        self._store.saveTask(task)
         timeoutSec = int(task.config_snapshot["task_timeout_sec"])
         executeTask = asyncio.create_task(self._execute(task))
         try:
@@ -437,12 +438,14 @@ class TaskManager:
             task.setStage("verifying", "retry", f"第 {roundNo} 轮验证失败，回传 Coder 重试", roundNo)
             self._emitStage(task, "verifying", "retry", f"第 {roundNo} 轮验证失败，准备重试", roundNo)
             self._logs.add(task, "err", "verifying", f"第 {roundNo} 轮验证失败，准备进入下一轮")
+            self._store.saveTask(task)
 
     async def _readOnlyReview(self, task: TaskRecord) -> None:
         skipMessage = "只读审查模式：已跳过"
         for stage in ("coding", "verifying"):
             task.setStage(stage, "skipped", skipMessage)
             self._emitStage(task, stage, "skipped", skipMessage, None)
+        self._store.saveTask(task)
         self._logs.add(
             task, "info", "reviewing", "只读审查模式：跳过补丁生成与容器验证"
         )
@@ -485,11 +488,13 @@ class TaskManager:
         task.setStage(stage, "running", message, roundNo)
         self._emitStage(task, stage, "running", message, roundNo)
         self._logs.add(task, "info", stage, message)
+        self._store.saveTask(task)
 
     def _finishStage(self, task: TaskRecord, stage: str, message: str) -> None:
         task.setStage(stage, "done", message)
         self._emitStage(task, stage, "done", message, None)
         self._logs.add(task, "ok", stage, message)
+        self._store.saveTask(task)
 
     def _emitStage(
         self, task: TaskRecord, stage: str, status: str, message: str, roundNo: int | None
@@ -532,6 +537,7 @@ class TaskManager:
                 "at": utcNowIso(),
             },
         )
+        self._store.saveTask(task)
 
     def _markFailed(
         self, task: TaskRecord, stage: str, reason: str, lastLog: str | None
@@ -562,6 +568,7 @@ class TaskManager:
                 "at": utcNowIso(),
             },
         )
+        self._store.saveTask(task)
 
     def _markStopped(self, task: TaskRecord) -> None:
         task.status = "stopped"
@@ -579,3 +586,4 @@ class TaskManager:
                 "at": utcNowIso(),
             },
         )
+        self._store.saveTask(task)

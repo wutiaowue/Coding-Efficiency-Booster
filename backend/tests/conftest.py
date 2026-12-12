@@ -1,6 +1,7 @@
 import os
 import tempfile
 import uuid
+from pathlib import Path
 
 os.environ.setdefault("DEEPSEEK_API_KEY", "test-key")
 os.environ.setdefault("APP_HOST", "127.0.0.1")
@@ -15,6 +16,8 @@ from app.main import app
 
 @pytest.fixture()
 def client():
+    # 每个用例独立数据库文件，避免用例间数据互相污染
+    os.environ["DB_PATH"] = str(Path(tempfile.mkdtemp(prefix="ca-test-db-")) / "app.db")
     with TestClient(app) as testClient:
         yield testClient
 

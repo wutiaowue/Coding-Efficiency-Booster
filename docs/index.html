@@ -27,7 +27,7 @@
       <div class="session-list" id="sessionList"></div>
 
       <div class="sidebar-foot">
-        <div class="memory-note">会话存于后端进程内存：刷新页面可恢复，服务重启后清空。</div>
+        <div class="memory-note">演示模式：会话与任务仅存于浏览器内存，刷新页面回到内置示例。</div>
         <div class="server-time" id="serverTime"></div>
       </div>
     </aside>
@@ -67,7 +67,7 @@
         <h2>运行配置</h2>
         <button class="btn btn-ghost" data-action="close-settings" type="button">关闭</button>
       </div>
-      <p class="modal-tip">仅对当前进程生效，只影响后续任务；重启后恢复 <code>.env</code> 默认值。</p>
+      <p class="modal-tip">演示模式下配置不生效，仅用于展示真实产品的界面与校验。</p>
       <form id="settingsForm" class="settings-form">
         <label>最大重试轮次 <span class="hint">1–3</span>
           <input name="max_retry_rounds" type="number" min="1" max="3" required />

@@ -16,14 +16,14 @@ from app.services.docker import DockerService
 from app.services.llm import LlmClient
 from app.services.preflight import PreflightService
 from app.services.workspace import WorkspaceService
-from app.sessions.store import MemoryStore
+from app.sessions.store import SqliteStore
 
 
 @dataclass
 class Runtime:
     settings: AppSettings
     settingsService: SettingsService
-    store: MemoryStore
+    store: SqliteStore
     events: TaskEventBus
     logs: TaskLogSink
     preflight: PreflightService
@@ -49,10 +49,15 @@ def validateStartup(settings: AppSettings) -> None:
 
 
 def buildRuntime(settings: AppSettings) -> Runtime:
-    settingsService = SettingsService(settings)
-    store = MemoryStore(settings.max_tasks_per_session)
-    eventBus = TaskEventBus(settings.max_events_per_task)
-    logSink = TaskLogSink(eventBus, settings.max_logs_per_task)
+    store = SqliteStore(
+        settings.dbPath,
+        maxTasksPerSession=settings.max_tasks_per_session,
+        maxLogsPerTask=settings.max_logs_per_task,
+        maxEventsPerTask=settings.max_events_per_task,
+    )
+    settingsService = SettingsService(settings, store)
+    eventBus = TaskEventBus(store)
+    logSink = TaskLogSink(eventBus, settings.max_logs_per_task, store)
     preflight = PreflightService(settings)
     workspace = WorkspaceService(settings.workspacePath)
     dockerService = DockerService(settings)

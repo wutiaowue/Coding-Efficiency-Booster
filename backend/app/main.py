@@ -59,6 +59,11 @@ async def lifespan(app: FastAPI):
     settings = AppSettings()
     validateStartup(settings)
     runtime = buildRuntime(settings)
+    interrupted = runtime.store.markInterruptedTasks()
+    if interrupted:
+        logger.warning(
+            "上次进程遗留 %s 个运行中任务，已标记为失败：%s", len(interrupted), ", ".join(interrupted)
+        )
     await asyncio.to_thread(runtime.workspace.cleanupAll)
     app.state.runtime = runtime
     logger.info("服务启动完成：host=%s port=%s", settings.app_host, settings.app_port)

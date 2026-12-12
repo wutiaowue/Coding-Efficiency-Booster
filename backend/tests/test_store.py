@@ -1,11 +1,22 @@
+from pathlib import Path
+
 import pytest
 
 from app.core.errors import ApiError
 from app.sessions.models import TaskRecord
-from app.sessions.store import MemoryStore
+from app.sessions.store import SqliteStore
 
 
 _taskCounter = 0
+
+
+def makeStore(tmpPath: Path, maxTasks: int = 50) -> SqliteStore:
+    return SqliteStore(
+        tmpPath / "app.db",
+        maxTasksPerSession=maxTasks,
+        maxLogsPerTask=200,
+        maxEventsPerTask=200,
+    )
 
 
 def makeTask(sessionId: str, requirement: str = "修复空输入缺陷并补充测试") -> TaskRecord:
@@ -21,8 +32,8 @@ def makeTask(sessionId: str, requirement: str = "修复空输入缺陷并补充�
     )
 
 
-async def test_add_task_generates_title_and_clears_draft():
-    store = MemoryStore(maxTasksPerSession=50)
+async def test_add_task_generates_title_and_clears_draft(tmp_path):
+    store = makeStore(tmp_path)
     session = await store.createSession()
     await store.updateDraft(session.id, "https://github.com/pallets/click", "草稿需求")
     task = makeTask(session.id, "修复空输入缺陷并补充回归测试用例")
@@ -36,8 +47,8 @@ async def test_add_task_generates_title_and_clears_draft():
     assert saved.task_ids == [task.id]
 
 
-async def test_session_task_limit():
-    store = MemoryStore(maxTasksPerSession=1)
+async def test_session_task_limit(tmp_path):
+    store = makeStore(tmp_path, maxTasks=1)
     session = await store.createSession()
     await store.addTask(session.id, makeTask(session.id, "需求一"))
     with pytest.raises(ApiError) as excInfo:
@@ -45,8 +56,8 @@ async def test_session_task_limit():
     assert excInfo.value.code == "SESSION_TASK_LIMIT_REACHED"
 
 
-async def test_delete_session_removes_tasks():
-    store = MemoryStore(maxTasksPerSession=50)
+async def test_delete_session_removes_tasks(tmp_path):
+    store = makeStore(tmp_path)
     session = await store.createSession()
     task = makeTask(session.id)
     await store.addTask(session.id, task)

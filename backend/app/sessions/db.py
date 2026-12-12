@@ -1,0 +1,90 @@
+"""SQLite 连接与表结构定义。"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    draft_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS session_tasks (
+    session_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (session_id, task_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_session_tasks_session
+    ON session_tasks (session_id, position DESC);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    trace_id TEXT NOT NULL,
+    repo_url TEXT NOT NULL,
+    requirement TEXT NOT NULL,
+    config_json TEXT NOT NULL,
+    status TEXT NOT NULL,
+    current_stage TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    ended_at TEXT,
+    duration_ms INTEGER,
+    last_message TEXT NOT NULL DEFAULT '',
+    last_event_id INTEGER NOT NULL DEFAULT 0,
+    stages_json TEXT NOT NULL,
+    task_card_json TEXT,
+    context_json TEXT,
+    diffs_json TEXT NOT NULL,
+    verifications_json TEXT NOT NULL,
+    review_json TEXT,
+    failure_json TEXT,
+    logs_truncated INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_tasks_session ON tasks (session_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks (status);
+
+CREATE TABLE IF NOT EXISTS task_logs (
+    task_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    at TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    level TEXT NOT NULL,
+    message TEXT NOT NULL,
+    PRIMARY KEY (task_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS task_events (
+    task_id TEXT NOT NULL,
+    event_id INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (task_id, event_id)
+);
+
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
+def connectDb(dbPath: Path) -> sqlite3.Connection:
+    """建立连接并确保表结构存在；WAL 模式兼顾读写并发与写入成本。"""
+    dbPath.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(str(dbPath), check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA synchronous=NORMAL")
+    connection.execute("PRAGMA busy_timeout=5000")
+    connection.executescript(SCHEMA_SQL)
+    connection.commit()
+    return connection

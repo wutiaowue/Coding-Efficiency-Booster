@@ -47,6 +47,7 @@ class AppSettings(BaseSettings):
     task_timeout_sec: int = Field(default=900, ge=60, le=3600)
 
     workspace_root: str = "./workspaces"
+    db_path: str = "./data/app.db"
     container_cpu_limit: float = Field(default=1.0, gt=0, le=8)
     container_mem_limit: str = "1g"
     container_pids_limit: int = Field(default=256, ge=32, le=4096)
@@ -65,6 +66,13 @@ class AppSettings(BaseSettings):
     @property
     def workspacePath(self) -> Path:
         path = Path(self.workspace_root)
+        if not path.is_absolute():
+            path = BACKEND_DIR / path
+        return path.resolve()
+
+    @property
+    def dbPath(self) -> Path:
+        path = Path(self.db_path)
         if not path.is_absolute():
             path = BACKEND_DIR / path
         return path.resolve()
@@ -89,17 +97,26 @@ class EditableLimits(BaseModel):
 
 
 class SettingsService:
-    """进程内运行限额；PATCH 只改内存，重启恢复 .env。"""
+    """可编辑运行限额：写入 SQLite，服务重启后保留。"""
 
-    def __init__(self, settings: AppSettings) -> None:
+    def __init__(self, settings: AppSettings, store: "SqliteStore") -> None:
         self._appSettings = settings
-        self._limits = EditableLimits(
+        self._store = store
+        defaults = EditableLimits(
             max_retry_rounds=settings.max_retry_rounds,
             max_context_files=settings.max_context_files,
             clone_timeout_sec=settings.clone_timeout_sec,
             container_timeout_sec=settings.container_timeout_sec,
             task_timeout_sec=settings.task_timeout_sec,
         )
+        persisted = store.getLimits()
+        if persisted:
+            try:
+                defaults = EditableLimits(**persisted)
+            except ValidationError:
+                # 历史数据不合法时回退到 .env 默认值
+                pass
+        self._limits = defaults
         self._lock = asyncio.Lock()
 
     @property
@@ -126,4 +143,5 @@ class SettingsService:
                     fields.append({"field": field, "message": str(err.get("msg", "参数不合法"))})
                 raise validationError(fields) from exc
             self._limits = limits
+            self._store.saveLimits(limits.model_dump())
             return limits.model_dump()

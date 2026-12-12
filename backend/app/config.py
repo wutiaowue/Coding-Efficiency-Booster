@@ -65,6 +65,10 @@ class AppSettings(BaseSettings):
     max_events_per_task: int = 200
     idempotency_ttl_sec: int = 86400
 
+    # Issue/PR 关联读取：token 可选（未配置则匿名，60 次/小时）
+    github_token: str = ""
+    github_api_timeout_sec: int = Field(default=15, ge=5, le=60)
+
     @model_validator(mode="after")
     def checkTimeoutConsistency(self) -> "AppSettings":
         if self.task_timeout_sec < self.container_timeout_sec:

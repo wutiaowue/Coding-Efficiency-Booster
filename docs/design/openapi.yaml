@@ -888,6 +888,35 @@ components:
         last_event_id:
           type: integer
           minimum: 0
+        linked_items:
+          type: array
+          items:
+            $ref: "#/components/schemas/LinkedItem"
+
+    LinkedItem:
+      type: object
+      required: [kind, number, url, title, state, summary, comment_count, fetched_at]
+      properties:
+        kind:
+          type: string
+          enum: [issue, pull]
+        number:
+          type: integer
+        url:
+          type: string
+        title:
+          type: string
+        state:
+          type: string
+        summary:
+          type: string
+        comments_summary:
+          type: string
+        comment_count:
+          type: integer
+        fetched_at:
+          type: string
+          format: date-time
 
     StageState:
       type: object

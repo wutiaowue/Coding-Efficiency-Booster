@@ -31,7 +31,6 @@
 - 自动创建分支 / 提交 PR / 写回远程仓库（首版只展示 diff）。
 - Python、JavaScript/TypeScript、Go、Java 之外的语言仓库（C/C++、Rust、PHP 等，后续按语言适配清单接入）。
 - 单仓库内多语言混合工程（如前后端同仓、monorepo）：首版按单一主语言处理并在任务卡注明，不做多语言联合验证。
-- GitHub Issue / PR 关联读取。
 - 多用户账号体系、权限管理、服务化数据库（PostgreSQL 等）。
 - 大型跨模块重构、架构级改动。
 
@@ -65,9 +64,9 @@
 ```
 用户输入：GitHub 仓库 URL + 自然语言需求
       ↓
-[1] 仓库接入：校验 URL → 克隆到 workspaces/{task_id}/repo（超时保护）→ 识别主语言并选择对应验证镜像
+[1] 仓库接入：校验 URL → 克隆到 workspaces/{task_id}/repo（超时保护）→ 识别主语言并选择对应验证镜像 → 读取需求中的同仓 Issue/PR（最多 3 条，失败降级）
       ↓
-[2] Orchestrator：解析需求，生成任务卡（目标 / 约束 / 验收建议），分派
+[2] Orchestrator：解析需求，生成任务卡（目标 / 约束 / 验收建议；含 Issue/PR 背景），分派
       ↓
 [3] Context Builder：文件树 + 关键词检索 + 依赖/调用分析 → 带行号上下文包
       ↓
@@ -191,13 +190,14 @@ StageEvent    { task_id, stage, status, message, ts }
 | FR-8 | 重试与失败降级 | P0 | 验证失败触发 Coder 重试，最多 3 轮且每轮结果可查；超限终止并输出失败原因；测试命令探测失败时降级静态检查并标注 `TODO:DEGRADED` |
 | FR-9 | 会话管理 | P0 | 支持新建/切换/搜索/删除会话，会话间数据隔离；会话与草稿写入本地 SQLite，页面刷新可重新拉取，服务重启后仍保留 |
 | FR-10 | 多语言仓库支持 | P0 | 支持 Python、JavaScript/TypeScript、Go、Java 公开仓库；按 8.1 矩阵选择镜像与测试命令；四类语言各用至少一个公开仓库验证「解析定位准确、diff 可应用、容器验证可判定」；新增语言只需实现适配接口，不改动编排、SSE、diff 与审查链路 |
+| FR-11 | Issue / PR 关联读取 | P0 | 需求文本中出现的 GitHub Issue/PR 链接（最多 3 条）自动读取标题、正文与评论，作为需求背景注入任务卡与上下文；仅接受与任务仓库同 owner/repo 的链接；PR 只读描述与评论、不读代码 diff；读取失败或跨仓链接降级为日志（`TODO:DEGRADED`）且不影响任务执行；读取结果在任务详情展示并持久化；支持可选 `GITHUB_TOKEN` 提升限额，未配置时匿名访问 |
 
 ### 6.1 后续版本（非首版）
 
 - P1：私有仓库 token 鉴权。
 - P1：自动提 PR。
 - P1：C/C++、Rust、PHP 等更多语言（按 8.1 适配接口接入）。
-- P2：GitHub Issue 关联与账号体系（多语言方案不改变任务卡、事件与审查结构，接入时无需重构语言适配层）。
+- P2：多用户账号体系与权限管理；Issue/PR 回写（评论、状态变更）与跨仓引用。
 
 ## 7. 非功能需求（NFR）
 
@@ -234,7 +234,8 @@ StageEvent    { task_id, stage, status, message, ts }
 - **扩展方式**：新增语言 = 新增一个适配实现 + 一条镜像映射 + 一组样例仓库测试，不改动编排与接口契约。
 - **不支持语言**：克隆完成后立即识别；未命中上述构建文件时，任务在克隆阶段终止并返回 `UNSUPPORTED_LANGUAGE`，不进入编排、容器与审查。
 - **混合工程**：单仓库多语言（前后端同仓、monorepo）按主语言处理并标注，不做多语言联合验证。
-- **与后续能力的关系**：仍只展示 diff，不创建分支 / 不提 PR / 不写回远程；Issue/PR 读取与账号体系仍为后续版本，多语言不改变数据结构，接入时无需重构适配层。
+- **Issue/PR 关联读取**：只读，仅取同仓库链接（最多 3 条）的标题、正文与评论；PR 不读代码 diff；读取失败、跨仓或超限时降级为日志并继续任务，不阻塞主链路。
+- **与后续能力的关系**：仍只展示 diff，不创建分支 / 不提 PR / 不写回远程；账号体系仍为后续版本，多语言与 Issue/PR 读取不改变数据结构，接入时无需重构适配层。
 
 ## 9. 配置与环境变量
 
@@ -254,6 +255,8 @@ StageEvent    { task_id, stage, status, message, ts }
 | `WORKSPACE_ROOT` | 任务工作目录根，默认 `./workspaces` | 否 |
 | `DB_PATH` | SQLite 数据库文件，默认 `./data/app.db` | 否 |
 | `CONTAINER_CPU_LIMIT` / `CONTAINER_MEM_LIMIT` | 容器资源限额 | 否 |
+| `GITHUB_TOKEN` | 可选，读取 Issue/PR 时提升 GitHub API 限额（未配置则匿名，60 次/小时） | 是（仅后端读取） |
+| `GITHUB_API_TIMEOUT_SEC` | Issue/PR 读取超时，默认 15 | 否 |
 
 ### 9.2 约定
 
@@ -351,6 +354,7 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8010
 - 验证：Docker 容器隔离执行；按语言选择官方镜像（Python / JS-TS / Go / Java）。
 - 输出：网页 diff 预览，不写回仓库。
 - 模型：DeepSeek；后端：Python + FastAPI（uv / CPython 3.12.13）；前端：单页静态 HTML。
+- Issue/PR 关联读取（追加）：需求文本内识别链接；PR 只读描述与评论；读取失败降级继续；支持可选 `GITHUB_TOKEN`；仅接受同仓链接；单任务最多 3 条；结果在任务详情展示并持久化。
 
 ### 13.2 已代拍板的设计决策（评审可改）
 

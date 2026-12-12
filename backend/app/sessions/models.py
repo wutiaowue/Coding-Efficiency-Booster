@@ -93,6 +93,7 @@ class TaskRecord:
     diffs: list[dict[str, Any]] = field(default_factory=list)
     verifications: list[dict[str, Any]] = field(default_factory=list)
     review: dict[str, Any] | None = None
+    linked_items: list[dict[str, Any]] = field(default_factory=list)
     failure: dict[str, Any] | None = None
     logs: list[dict[str, Any]] = field(default_factory=list)
     logs_truncated: bool = False
@@ -133,6 +134,7 @@ class TaskRecord:
             "last_message": self.last_message,
             "last_event_id": self.last_event_id,
             "language": self.language,
+            "linked_items": self.linked_items,
         }
 
     def toDetail(self) -> dict[str, Any]:

@@ -17,6 +17,7 @@ from app.core.events import TaskEventBus
 from app.core.task_logging import TaskLogSink
 from app.core.utils import newId, sanitizeForClient, utcNowIso
 from app.services.docker import DockerService
+from app.services.github import extractLinks, fetchLinkedItems, formatBackground
 from app.services.llm import LlmClient, LlmError
 from app.services.languages import detectLanguage, getProfile
 from app.services.preflight import PreflightService
@@ -293,7 +294,42 @@ class TaskManager:
             "cloning",
             f"识别仓库主语言：{detected.profile.name}（依据 {detected.marker}）",
         )
+        await self._readLinkedItems(task)
         self._finishStage(task, "cloning", f"仓库克隆完成（默认分支 {task.branch}）")
+
+    async def _readLinkedItems(self, task: TaskRecord) -> None:
+        """读取需求文本中的同仓 Issue/PR；任何失败都降级为日志，不阻塞任务。"""
+        links, notes = extractLinks(task.requirement, task.repo_url)
+        for note in notes:
+            self._logs.add(task, "info", "cloning", f"TODO:DEGRADED: {note}")
+        if not links:
+            return
+        settings = self._settingsService.appSettings
+        try:
+            items, failures = await asyncio.to_thread(
+                fetchLinkedItems, links, settings.github_token, settings.github_api_timeout_sec
+            )
+        except Exception:
+            logger.exception("Issue/PR 读取出现未预期异常：task=%s", task.id)
+            items, failures = [], ["Issue/PR 读取出现未预期异常，已跳过"]
+        for note in failures:
+            self._logs.add(task, "info", "cloning", f"TODO:DEGRADED: {note}")
+        if not items:
+            return
+        task.linked_items = items
+        self._logs.add(
+            task,
+            "info",
+            "cloning",
+            "已读取关联 Issue/PR：" + "、".join(f"#{item['number']}" for item in items),
+        )
+        await asyncio.to_thread(self._store.saveTask, task)
+
+    def _requirementWithBackground(self, task: TaskRecord) -> str:
+        background = formatBackground(task.linked_items)
+        if not background:
+            return task.requirement
+        return f"{task.requirement}\n\n关联 Issue/PR 背景：\n{background}"
 
     async def _planStage(self, task: TaskRecord) -> None:
         self._startStage(task, "planning", "解析需求，生成任务卡")
@@ -301,7 +337,7 @@ class TaskManager:
 
         payload = await self._llm.completeJson(
             PLANNER_SYSTEM,
-            buildPlannerPrompt(task.repo_url, task.requirement),
+            buildPlannerPrompt(task.repo_url, self._requirementWithBackground(task)),
             maxTokens=1200,
         )
         goal = payload.get("goal")
@@ -346,7 +382,7 @@ class TaskManager:
         gitLog = await getGitLog(repoDir)
         pack, degradedNote = await self._contextBuilder.build(
             repoDir,
-            task.requirement,
+            self._requirementWithBackground(task),
             gitLog,
             int(task.config_snapshot["max_context_files"]),
             getProfile(task.language),

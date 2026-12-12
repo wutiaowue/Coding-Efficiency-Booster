@@ -76,6 +76,7 @@ export function normalizeTask(task) {
     config_snapshot: task.config_snapshot || null,
     stages: Array.isArray(task.stages) ? task.stages : [],
     task_card: task.task_card || null,
+    linked_items: Array.isArray(task.linked_items) ? task.linked_items : [],
     context: task.context || null,
     diffs: Array.isArray(task.diffs) ? task.diffs : [],
     verifications: Array.isArray(task.verifications) ? task.verifications : [],
@@ -209,6 +210,33 @@ function renderTaskCardSection(taskCard) {
         <div class="kv" style="margin-top:8px;"><div class="k">约束</div><div class="v"><ul class="bullet-list">${constraints || "<li>—</li>"}</ul></div></div>
         <div class="kv" style="margin-top:8px;"><div class="k">验收建议</div><div class="v"><ul class="bullet-list">${acceptance || "<li>—</li>"}</ul></div></div>
       </div>
+    </div>`;
+}
+
+function renderLinkedItemsSection(items) {
+  if (!Array.isArray(items) || !items.length) return "";
+  const rows = items
+    .map((item) => {
+      const label = item.kind === "pull" ? "PR" : "Issue";
+      const meta = `#${escapeHtml(String(item.number))} · ${escapeHtml(item.state || "")}${
+        item.comment_count ? ` · ${item.comment_count} 条评论` : ""
+      }`;
+      return `
+        <div class="linked-item">
+          <div class="linked-head">
+            <span class="tag">${label}</span>
+            <a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.title || "")}</a>
+            <span class="range">${meta}</span>
+          </div>
+          ${item.summary ? `<div class="linked-summary">${escapeHtml(item.summary)}</div>` : ""}
+          ${item.comments_summary ? `<div class="linked-summary muted">评论：${escapeHtml(item.comments_summary)}</div>` : ""}
+        </div>`;
+    })
+    .join("");
+  return `
+    <div class="section">
+      <div class="section-head"><h3>关联 Issue/PR</h3><span class="tag">${items.length} 条</span></div>
+      <div class="section-body"><div class="linked-list">${rows}</div></div>
     </div>`;
 }
 
@@ -376,6 +404,7 @@ function renderTaskBody(task, ui) {
       ${renderStageTrack(task)}
       ${task.failure ? renderFailure(task.failure) : ""}
       ${renderTaskCardSection(task.task_card)}
+      ${renderLinkedItemsSection(task.linked_items)}
       ${renderContextSection(task.context)}
       ${task.task_card?.read_only ? '<div class="readonly-note">只读审查任务：未生成补丁，未执行容器验证。</div>' : ""}
       ${renderDiffsSection(task, ui)}

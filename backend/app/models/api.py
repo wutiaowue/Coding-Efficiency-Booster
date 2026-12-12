@@ -61,6 +61,18 @@ class DraftResponse(BaseModel):
     trace_id: str
 
 
+class LinkedItem(BaseModel):
+    kind: str
+    number: int
+    url: str
+    title: str
+    state: str
+    summary: str = ""
+    comments_summary: str = ""
+    comment_count: int = 0
+    fetched_at: str | None = None
+
+
 class TaskSummary(BaseModel):
     id: str
     session_id: str
@@ -70,6 +82,7 @@ class TaskSummary(BaseModel):
     status: str
     current_stage: str
     language: str | None = None
+    linked_items: list[LinkedItem] = Field(default_factory=list)
     created_at: str
     started_at: str | None = None
     ended_at: str | None = None

@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     verifications_json TEXT NOT NULL,
     review_json TEXT,
     failure_json TEXT,
+    linked_items_json TEXT NOT NULL DEFAULT '[]',
     logs_truncated INTEGER NOT NULL DEFAULT 0
 );
 
@@ -83,6 +84,11 @@ def _ensureColumns(connection: sqlite3.Connection) -> None:
     taskColumns = {row[1] for row in connection.execute("PRAGMA table_info(tasks)")}
     if "language" not in taskColumns:
         connection.execute("ALTER TABLE tasks ADD COLUMN language TEXT")
+        connection.commit()
+    if "linked_items_json" not in taskColumns:
+        connection.execute(
+            "ALTER TABLE tasks ADD COLUMN linked_items_json TEXT NOT NULL DEFAULT '[]'"
+        )
         connection.commit()
 
 

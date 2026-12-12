@@ -123,6 +123,7 @@ class SqliteStore:
             diffs=_load(row["diffs_json"], []) or [],
             verifications=_load(row["verifications_json"], []) or [],
             review=_load(row["review_json"], None),
+            linked_items=_load(row["linked_items_json"], []) or [],
             failure=_load(row["failure_json"], None),
             logs_truncated=bool(row["logs_truncated"]),
         )
@@ -165,6 +166,7 @@ class SqliteStore:
             "diffs_json": _dump(task.diffs) or "[]",
             "verifications_json": _dump(task.verifications) or "[]",
             "review_json": _dump(task.review),
+            "linked_items_json": _dump(task.linked_items) or "[]",
             "failure_json": _dump(task.failure),
             "logs_truncated": 1 if task.logs_truncated else 0,
         }
@@ -196,6 +198,7 @@ class SqliteStore:
         taskRows = self._rows(
             """
             SELECT t.id, t.session_id, t.trace_id, t.repo_url, t.requirement, t.language,
+                   t.linked_items_json,
                    t.status, t.current_stage, t.created_at, t.started_at, t.ended_at, t.duration_ms,
                    t.last_message, t.last_event_id
               FROM session_tasks st
@@ -213,6 +216,7 @@ class SqliteStore:
                 "repo_url": row["repo_url"],
                 "requirement": row["requirement"],
                 "language": row["language"],
+                "linked_items": _load(row["linked_items_json"], []) or [],
                 "status": row["status"],
                 "current_stage": row["current_stage"],
                 "created_at": row["created_at"],

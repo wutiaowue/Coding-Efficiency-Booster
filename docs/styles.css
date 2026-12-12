@@ -1,4 +1,4 @@
-/* ============================================================
+﻿/* ============================================================
    编码提效助手 · Workbench UI
    A quiet drafting-desk console: ink, hairlines, ruler-like
    pipeline stages, and terminal-dark code panels.
@@ -748,6 +748,12 @@ button, summary, [role="button"] { -webkit-tap-highlight-color: transparent; }
 .stage-node.retry { border-top-color: var(--amber); background: var(--amber-soft); }
 .stage-node.retry .name { color: var(--amber); }
 .stage-node.stopped { border-top-color: var(--line-strong); opacity: 0.75; }
+.stage-node.skipped {
+  border-top: 2px dashed var(--line-strong);
+  background: transparent;
+}
+.stage-node.skipped .name { color: var(--muted); }
+.stage-node.skipped .state { color: var(--faint); }
 
 /* ---------------- sections ---------------- */
 

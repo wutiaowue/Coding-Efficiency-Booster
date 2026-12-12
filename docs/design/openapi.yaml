@@ -894,7 +894,7 @@ components:
           enum: [cloning, planning, context, coding, verifying, reviewing, done]
         status:
           type: string
-          enum: [pending, running, done, failed, retry, stopped]
+          enum: [pending, running, done, failed, retry, stopped, skipped]
         message:
           type: string
         round:

@@ -162,6 +162,6 @@ class TaskRecord:
                 item["round"] = roundNo
             if status == "running":
                 item["started_at"] = item["started_at"] or utcNowIso()
-            if status in {"done", "failed", "stopped"}:
+            if status in {"done", "failed", "stopped", "skipped"}:
                 item["ended_at"] = utcNowIso()
             return

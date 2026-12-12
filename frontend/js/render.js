@@ -20,6 +20,7 @@ const STAGE_STATUS_LABELS = {
   failed: "失败",
   retry: "重试",
   stopped: "已停止",
+  skipped: "已跳过",
 };
 const STAGES = ["cloning", "planning", "context", "coding", "verifying", "reviewing", "done"];
 

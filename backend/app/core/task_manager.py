@@ -441,8 +441,8 @@ class TaskManager:
     async def _readOnlyReview(self, task: TaskRecord) -> None:
         skipMessage = "只读审查模式：已跳过"
         for stage in ("coding", "verifying"):
-            task.setStage(stage, "done", skipMessage)
-            self._emitStage(task, stage, "done", skipMessage, None)
+            task.setStage(stage, "skipped", skipMessage)
+            self._emitStage(task, stage, "skipped", skipMessage, None)
         self._logs.add(
             task, "info", "reviewing", "只读审查模式：跳过补丁生成与容器验证"
         )

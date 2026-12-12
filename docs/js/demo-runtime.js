@@ -457,8 +457,8 @@ function buildSeedTasks(sessionId) {
     { stage: "cloning", status: "done", message: "仓库克隆完成", round: null, started_at: isoAgo(170), ended_at: isoAgo(168) },
     { stage: "planning", status: "done", message: "任务卡已生成（只读审查）", round: null, started_at: isoAgo(168), ended_at: isoAgo(166) },
     { stage: "context", status: "done", message: "上下文包已生成（3 个文件）", round: null, started_at: isoAgo(166), ended_at: isoAgo(158) },
-    { stage: "coding", status: "pending", message: "只读审查跳过补丁生成", round: null, started_at: null, ended_at: null },
-    { stage: "verifying", status: "pending", message: "只读审查跳过容器验证", round: null, started_at: null, ended_at: null },
+    { stage: "coding", status: "skipped", message: "只读审查模式：已跳过", round: null, started_at: null, ended_at: isoAgo(158) },
+    { stage: "verifying", status: "skipped", message: "只读审查模式：已跳过", round: null, started_at: null, ended_at: isoAgo(158) },
     { stage: "reviewing", status: "done", message: "语义审查完成", round: null, started_at: isoAgo(158), ended_at: isoAgo(150) },
     { stage: "done", status: "done", message: "", round: null, started_at: isoAgo(150), ended_at: isoAgo(150) },
   ];
@@ -834,8 +834,8 @@ export function runTask(task, { readOnly }) {
     schedule(task.id, delay, () => {
       if (task.status !== "running") return;
       emitLog(task, "reviewing", "只读审查模式：跳过补丁生成与容器验证");
-      emitStage(task, "coding", "pending", "只读审查跳过补丁生成");
-      emitStage(task, "verifying", "pending", "只读审查跳过容器验证");
+      emitStage(task, "coding", "skipped", "只读审查模式：已跳过");
+      emitStage(task, "verifying", "skipped", "只读审查模式：已跳过");
     });
   } else {
     delay += step;

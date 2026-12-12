@@ -68,6 +68,8 @@ class AppSettings(BaseSettings):
     # Issue/PR 关联读取：token 可选（未配置则匿名，60 次/小时）
     github_token: str = ""
     github_api_timeout_sec: int = Field(default=15, ge=5, le=60)
+    # 仓库概况服务端缓存（秒）；0 表示不缓存
+    repo_overview_cache_ttl_sec: int = Field(default=60, ge=0, le=3600)
 
     @model_validator(mode="after")
     def checkTimeoutConsistency(self) -> "AppSettings":

@@ -272,3 +272,43 @@ class RerunTaskData(BaseModel):
 class RerunTaskResponse(BaseModel):
     data: RerunTaskData
     trace_id: str
+
+
+class RepoLicense(BaseModel):
+    spdx_id: str | None = None
+    name: str | None = None
+
+
+class RepoBranches(BaseModel):
+    count: int | None = None
+    approximate: bool = False
+    default_branch: str | None = None
+    note: str | None = None
+
+
+class RepoOverview(BaseModel):
+    repo_url: str
+    full_name: str
+    name: str
+    owner: str
+    description: str | None = None
+    stars: int
+    forks: int
+    watchers: int = 0
+    open_issues: int = 0
+    branches: RepoBranches
+    language: str | None = None
+    license: RepoLicense | None = None
+    topics: list[str] = Field(default_factory=list)
+    updated_at: str | None = None
+    pushed_at: str | None = None
+    created_at: str | None = None
+    archived: bool = False
+    html_url: str
+    fetched_at: str
+    cached: bool = False
+
+
+class RepoOverviewResponse(BaseModel):
+    data: RepoOverview
+    trace_id: str

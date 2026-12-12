@@ -422,6 +422,96 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/repos/overview:
+    get:
+      tags: [Repos]
+      summary: 公开仓库概况
+      description: |
+        读取公开仓库核心概况（名称、描述、星标、分支数、主语言、协议、更新时间等）。
+        服务端按 owner/repo 缓存 60s；`refresh=true` 跳过缓存。
+        分支数读取失败时其余字段正常返回，`branches.count` 为 null 并给出 `branches.note`。
+      operationId: getRepoOverview
+      parameters:
+        - name: repo_url
+          in: query
+          required: true
+          description: 仓库地址或 owner/repo 标识
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+          example: https://github.com/kubernetes/kubernetes
+        - name: refresh
+          in: query
+          required: false
+          description: true 时跳过服务端缓存重新拉取
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: 仓库概况
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepoOverviewResponse"
+        "400":
+          description: 仓库地址不合法
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: INVALID_REPO_URL
+                message: 仓库地址不合法，请填写 https://github.com/owner/repo
+                details:
+                  repo_url: gitlab.com/a/b
+                trace_id: trc_01H...
+        "404":
+          description: 仓库不存在或非公开
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: REPO_NOT_FOUND
+                message: 仓库不存在或不是公开仓库
+                details:
+                  repo: octocat/missing
+                trace_id: trc_01H...
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: GitHub 接口限流
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: GITHUB_RATE_LIMITED
+                message: GitHub 接口触发限流，请稍后重试（配置 GITHUB_TOKEN 可提升限额）
+                details:
+                  repo: octocat/Hello-World
+                  reset_at: "1797000000"
+                trace_id: trc_01H...
+        "503":
+          description: GitHub 接口不可用
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: GITHUB_UNAVAILABLE
+                message: GitHub 接口暂不可用，请稍后重试
+                details:
+                  repo: octocat/Hello-World
+                trace_id: trc_01H...
+        "500":
+          $ref: "#/components/responses/InternalError"
+
 components:
   securitySchemes: {}
 
@@ -917,6 +1007,115 @@ components:
         fetched_at:
           type: string
           format: date-time
+
+    RepoLicense:
+      type: object
+      nullable: true
+      properties:
+        spdx_id:
+          type: string
+          nullable: true
+          example: Apache-2.0
+        name:
+          type: string
+          nullable: true
+          example: Apache License 2.0
+
+    RepoBranches:
+      type: object
+      required: [approximate]
+      properties:
+        count:
+          type: integer
+          nullable: true
+          description: 分支总数；读取失败为 null
+        approximate:
+          type: boolean
+          description: 超过 5000 时按 5000 展示并置 true
+        default_branch:
+          type: string
+          nullable: true
+        note:
+          type: string
+          nullable: true
+          description: 分支数降级说明（如限流）
+
+    RepoOverview:
+      type: object
+      required:
+        - repo_url
+        - full_name
+        - name
+        - owner
+        - stars
+        - forks
+        - branches
+        - html_url
+        - fetched_at
+        - cached
+      properties:
+        repo_url:
+          type: string
+          description: 规范化仓库地址 https://github.com/{full_name}
+        full_name:
+          type: string
+        name:
+          type: string
+        owner:
+          type: string
+        description:
+          type: string
+          nullable: true
+        stars:
+          type: integer
+        forks:
+          type: integer
+        watchers:
+          type: integer
+        open_issues:
+          type: integer
+        branches:
+          $ref: "#/components/schemas/RepoBranches"
+        language:
+          type: string
+          nullable: true
+        license:
+          $ref: "#/components/schemas/RepoLicense"
+        topics:
+          type: array
+          items:
+            type: string
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        pushed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        archived:
+          type: boolean
+        html_url:
+          type: string
+        fetched_at:
+          type: string
+          format: date-time
+        cached:
+          type: boolean
+          description: 是否命中服务端缓存
+
+    RepoOverviewResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/RepoOverview"
+        trace_id:
+          type: string
 
     StageState:
       type: object

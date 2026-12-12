@@ -1,15 +1,16 @@
-import { api, ApiError } from "./api.js";
-import { initTheme } from "./theme.js";
-import { TaskStreamManager } from "./stream.js";
+import { api, ApiError } from "./api.js?v=20261212-3";
+import { initTheme } from "./theme.js?v=20261212-3";
+import { TaskStreamManager } from "./stream.js?v=20261212-3";
 import {
   formatTime,
   normalizeTask,
   renderBanner,
   renderEnvChips,
   renderInputCard,
+  renderRepoOverview,
   renderSessionList,
   renderTasks,
-} from "./render.js";
+} from "./render.js?v=20261212-3";
 
 const state = {
   sessions: [],
@@ -17,7 +18,8 @@ const state = {
   session: null,
   tasks: {},
   expandedTaskId: null,
-  ui: { diffRounds: {}, verifyRounds: {} },
+  ui: { diffRounds: {}, verifyRounds: {}, overviews: {} },
+  inputOverview: { repoUrl: "", status: "idle", data: null, error: "" },
   system: null,
   settings: null,
   searchQuery: "",
@@ -34,7 +36,11 @@ let draftTimer = null;
 let searchTimer = null;
 let searchSeq = 0;
 let confirmResolver = null;
+let overviewTimer = null;
+let overviewRequestSeq = 0;
 const refreshTimers = new Map();
+
+const REPO_OVERVIEW_REFRESH_MS = 60000;
 
 const streams = new TaskStreamManager({
   onEvent: (taskId, type, data) => applyEvent(taskId, type, data),
@@ -123,12 +129,129 @@ function renderBannerArea() {
 }
 
 function renderInput() {
+  const draftRepoUrl = normalizeRepoUrl(state.session?.draft?.repo_url || "");
+  const overview =
+    state.inputOverview.repoUrl && state.inputOverview.repoUrl === draftRepoUrl
+      ? state.inputOverview
+      : null;
   document.getElementById("inputHost").innerHTML = renderInputCard({
     session: state.session,
     system: state.system,
     submitting: state.submitting,
     error: "",
+    overview,
   });
+}
+
+/* ---------------- 仓库概况 ---------------- */
+
+function currentInputRepoUrl() {
+  const repoUrl = normalizeRepoUrl(document.getElementById("repoInput")?.value || "");
+  return REPO_PATTERN.test(repoUrl) ? repoUrl : "";
+}
+
+function patchRepoPreview() {
+  const host = document.getElementById("repoPreview");
+  if (!host) return;
+  const repoUrl = currentInputRepoUrl();
+  const overview =
+    repoUrl && state.inputOverview.repoUrl === repoUrl ? state.inputOverview : null;
+  host.innerHTML = overview ? renderRepoOverview(overview, { compact: true }) : "";
+}
+
+async function loadInputOverview(repoUrl, options = {}) {
+  if (!repoUrl) {
+    state.inputOverview = { repoUrl: "", status: "idle", data: null, error: "" };
+    patchRepoPreview();
+    return;
+  }
+  const seq = ++overviewRequestSeq;
+  const previous = state.inputOverview;
+  state.inputOverview = {
+    repoUrl,
+    status: previous.repoUrl === repoUrl && previous.data ? "ready" : "loading",
+    data: previous.repoUrl === repoUrl ? previous.data : null,
+    error: "",
+  };
+  patchRepoPreview();
+  try {
+    const payload = await api.getRepoOverview(repoUrl, options.force);
+    if (seq !== overviewRequestSeq) return;
+    state.inputOverview = {
+      repoUrl,
+      status: "ready",
+      data: payload.data,
+      error: "",
+    };
+  } catch (error) {
+    if (seq !== overviewRequestSeq) return;
+    state.inputOverview = {
+      repoUrl,
+      status: "error",
+      data: null,
+      error: error.message || "仓库概况读取失败",
+    };
+  }
+  patchRepoPreview();
+}
+
+function scheduleInputOverview() {
+  clearTimeout(overviewTimer);
+  const repoUrl = currentInputRepoUrl();
+  if (!repoUrl) {
+    state.inputOverview = { repoUrl: "", status: "idle", data: null, error: "" };
+    patchRepoPreview();
+    return;
+  }
+  if (state.inputOverview.repoUrl === repoUrl && state.inputOverview.status === "ready") {
+    patchRepoPreview();
+    return;
+  }
+  overviewTimer = setTimeout(() => loadInputOverview(repoUrl), 600);
+}
+
+async function loadTaskOverview(taskId, options = {}) {
+  const task = state.tasks[taskId];
+  const repoUrl = task?.repo_url;
+  if (!repoUrl) return;
+  const previous = state.ui.overviews[taskId];
+  state.ui.overviews[taskId] = {
+    repoUrl,
+    status: previous?.data ? "ready" : "loading",
+    refreshing: Boolean(previous?.data),
+    data: previous?.data || null,
+    error: "",
+  };
+  scheduleRender();
+  try {
+    const payload = await api.getRepoOverview(repoUrl, options.force);
+    state.ui.overviews[taskId] = {
+      repoUrl,
+      status: "ready",
+      refreshing: false,
+      data: payload.data,
+      error: "",
+    };
+  } catch (error) {
+    const message = error.message || "仓库概况读取失败";
+    state.ui.overviews[taskId] = {
+      repoUrl,
+      status: previous?.data ? "ready" : "error",
+      refreshing: false,
+      data: previous?.data || null,
+      error: message,
+    };
+    if (!previous?.data) showToast(message, "error");
+  }
+  scheduleRender();
+}
+
+function ensureTaskOverview(taskId) {
+  const task = state.tasks[taskId];
+  if (!task?.repo_url) return;
+  const existing = state.ui.overviews[taskId];
+  if (existing && existing.repoUrl === task.repo_url && existing.status === "ready") return;
+  loadTaskOverview(taskId, { force: false });
 }
 
 function renderTaskArea() {
@@ -269,6 +392,7 @@ async function selectSession(sessionId, options = {}) {
       if (state.expandedTaskId) await ensureTaskDetail(state.expandedTaskId, true).catch(() => {});
     }
     running.forEach((task) => streams.open(task.id));
+    if (state.expandedTaskId) ensureTaskOverview(state.expandedTaskId);
     renderInput();
     renderTaskArea();
     renderSidebar();
@@ -492,9 +616,11 @@ async function submitTask() {
       state.session.tasks = state.session.tasks || [];
       state.session.tasks.unshift(normalizeTask(newTask));
     }
+    state.inputOverview = { repoUrl: "", status: "idle", data: null, error: "" };
     renderInput();
     renderTaskArea();
     streams.open(newTask.id);
+    ensureTaskOverview(newTask.id);
     showToast(`任务已创建${sessionTitle ? `（${sessionTitle}）` : ""}`, "ok");
     await Promise.all([loadSessions(), refreshSessionSummary(sessionId)]);
     refreshTaskDetail(newTask.id, true);
@@ -543,6 +669,7 @@ async function rerunTask(taskId) {
     state.tasks[newTask.id] = newTask;
     state.expandedTaskId = newTask.id;
     streams.open(newTask.id);
+    ensureTaskOverview(newTask.id);
     scheduleRender();
     showToast("已生成新的重跑任务", "ok");
     await Promise.all([loadSessions(), refreshSessionSummary(data.session_id)]);
@@ -725,8 +852,11 @@ function bindEvents() {
       state.expandedTaskId = taskId;
       renderTaskArea();
       await ensureTaskDetail(taskId, true).catch(() => {});
+      ensureTaskOverview(taskId);
       if (state.tasks[taskId]?.status === "running") streams.open(taskId);
       renderTaskArea();
+    } else if (action === "refresh-overview") {
+      await loadTaskOverview(target.dataset.task, { force: true });
     } else if (action === "stop-task") {
       await stopTask(target.dataset.id);
     } else if (action === "rerun-task") {
@@ -750,6 +880,7 @@ function bindEvents() {
       const taskId = target.dataset.task;
       state.expandedTaskId = taskId;
       await ensureTaskDetail(taskId, true).catch(() => {});
+      ensureTaskOverview(taskId);
       renderTaskArea();
     } else if (action === "close-settings") {
       document.getElementById("settingsModal").classList.add("hidden");
@@ -767,6 +898,7 @@ function bindEvents() {
       scheduleDraftSave();
     } else if (event.target.id === "repoInput") {
       scheduleDraftSave();
+      scheduleInputOverview();
     }
   });
 
@@ -821,6 +953,13 @@ async function pollRunningTasks() {
 
 /* ---------------- 启动 ---------------- */
 
+function refreshVisibleOverview() {
+  if (document.hidden || !state.expandedTaskId) return;
+  const overview = state.ui.overviews[state.expandedTaskId];
+  if (!overview || overview.status !== "ready" || overview.refreshing) return;
+  loadTaskOverview(state.expandedTaskId, { force: false });
+}
+
 async function bootstrap() {
   initTheme();
   bindEvents();
@@ -833,8 +972,11 @@ async function bootstrap() {
     renderInput();
     renderTaskArea();
   }
+  const draftRepoUrl = currentInputRepoUrl();
+  if (draftRepoUrl) loadInputOverview(draftRepoUrl);
   setInterval(refreshSystemStatus, 15000);
   setInterval(pollRunningTasks, 5000);
+  setInterval(refreshVisibleOverview, REPO_OVERVIEW_REFRESH_MS);
 }
 
 bootstrap();

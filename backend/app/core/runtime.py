@@ -15,6 +15,7 @@ from app.core.task_manager import TaskManager
 from app.services.docker import DockerService
 from app.services.llm import LlmClient
 from app.services.preflight import PreflightService
+from app.services.repo_overview import RepoOverviewService
 from app.services.workspace import WorkspaceService
 from app.sessions.store import SqliteStore
 
@@ -28,6 +29,7 @@ class Runtime:
     logs: TaskLogSink
     preflight: PreflightService
     workspace: WorkspaceService
+    repoOverview: RepoOverviewService
     docker: DockerService
     llm: LlmClient
     contextBuilder: ContextBuilderAgent
@@ -60,6 +62,11 @@ def buildRuntime(settings: AppSettings) -> Runtime:
     logSink = TaskLogSink(eventBus, settings.max_logs_per_task, store)
     preflight = PreflightService(settings)
     workspace = WorkspaceService(settings.workspacePath)
+    repoOverview = RepoOverviewService(
+        token=settings.github_token,
+        timeoutSec=settings.github_api_timeout_sec,
+        cacheTtlSec=settings.repo_overview_cache_ttl_sec,
+    )
     dockerService = DockerService(settings)
     llm = LlmClient(settings)
 
@@ -89,6 +96,7 @@ def buildRuntime(settings: AppSettings) -> Runtime:
         logs=logSink,
         preflight=preflight,
         workspace=workspace,
+        repoOverview=repoOverview,
         docker=dockerService,
         llm=llm,
         contextBuilder=contextBuilder,

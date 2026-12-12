@@ -74,6 +74,11 @@ export const api = {
       body: { repo_url: repoUrl, requirement },
     }),
   getTask: (taskId) => request("GET", `/api/v1/tasks/${encodeURIComponent(taskId)}`),
+  getRepoOverview: (repoUrl, forceRefresh = false) =>
+    request(
+      "GET",
+      `/api/v1/repos/overview?repo_url=${encodeURIComponent(repoUrl)}${forceRefresh ? "&refresh=true" : ""}`,
+    ),
   stopTask: (taskId) =>
     request("POST", `/api/v1/tasks/${encodeURIComponent(taskId)}/stop`, { body: {} }),
   rerunTask: (taskId) =>

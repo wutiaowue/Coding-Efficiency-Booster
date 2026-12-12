@@ -237,7 +237,7 @@ class MavenProfile(LanguageProfile):
         return f"""FROM {image}
 WORKDIR /workspace
 COPY repo/ /workspace/
-RUN mvn -B -q package || true
+RUN mvn -B -q package || mvn -B -q package || true
 """
 
     def isTestFile(self, relative: str) -> bool:

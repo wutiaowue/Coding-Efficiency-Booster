@@ -124,6 +124,8 @@ async def _runGitApply(repoDir: Path, patchFile: Path, checkOnly: bool) -> tuple
     args = ["git", "-C", str(repoDir), "apply"]
     if checkOnly:
         args.append("--check")
+        # -v 会输出「while searching for:」里期望的上下文，便于模型定位错位行
+        args.append("-v")
     args.append(str(patchFile))
     process = await asyncio.create_subprocess_exec(
         *args,
@@ -131,12 +133,20 @@ async def _runGitApply(repoDir: Path, patchFile: Path, checkOnly: bool) -> tuple
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        _, stderr = await asyncio.wait_for(process.communicate(), timeout=60)
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=60)
     except asyncio.TimeoutError:
         process.kill()
         await process.wait()
         return 124, "git apply 超时"
-    return process.returncode or 0, stderr.decode("utf-8", errors="replace")
+    message = "\n".join(
+        part.strip()
+        for part in (
+            stderr.decode("utf-8", errors="replace"),
+            stdout.decode("utf-8", errors="replace"),
+        )
+        if part.strip()
+    )
+    return process.returncode or 0, message
 
 
 def findNewFileCollisions(repoDir: Path, raw: str) -> list[str]:

@@ -56,28 +56,39 @@ class ContextBuilderAgent:
         allFiles = iterSourceFiles(repoDir, language.sourceSuffixes)
         tokens = extractTokens(requirement)
         scored = scoreFiles(repoDir, allFiles, tokens)
-        # 源码优先占位：测试文件通常体量大且关键词命中多，先选会挤掉真正要改的源码
-        sourcePaths = [path for path, _ in scored if not language.isTestFile(path)]
-        selected = sourcePaths[:maxFiles]
-        degradedNote: str | None = None
+        testFiles = [path for path in allFiles if language.isTestFile(path)]
+        testsByStem: dict[str, list[str]] = {}
+        for testFile in testFiles:
+            testsByStem.setdefault(_normalizedStem(testFile), []).append(testFile)
 
+        # 源码优先：测试文件通常体量大且关键词命中多，先选会把待改源码挤掉。
+        # 同名测试文件紧跟其源码入包：上下文按总字符预算从头截断，排在最后等于没进包。
+        sourcePaths = [path for path, _ in scored if not language.isTestFile(path)]
+        selected: list[str] = []
+        for path in sourcePaths:
+            if len(selected) >= maxFiles:
+                break
+            selected.append(path)
+            for related in testsByStem.get(_normalizedStem(path), []):
+                if len(selected) >= maxFiles:
+                    break
+                if related not in selected:
+                    selected.append(related)
+
+        degradedNote: str | None = None
         if not selected and allFiles:
             selected, degradedNote = await self._selectWithLlm(
                 repoDir, allFiles, requirement, maxFiles, language
             )
+            for path in list(selected):
+                for related in testsByStem.get(_normalizedStem(path), []):
+                    if len(selected) >= maxFiles:
+                        break
+                    if related not in selected:
+                        selected.append(related)
 
-        # 补充相关测试文件，帮助 Coder 与 Verifier 对齐；与已选源码同名的测试文件优先入包
-        testFiles = [path for path in allFiles if language.isTestFile(path)]
-        selectedStems = {_normalizedStem(path) for path in selected}
-        relatedTests = [
-            path for path in testFiles if _normalizedStem(path) in selectedStems
-        ]
-        # 源码可能已占满配额，为同名测试文件预留名额，避免模型凭空编造测试文件内容
-        if relatedTests and len(selected) >= maxFiles:
-            reserve = min(len(relatedTests), max(1, maxFiles // 3))
-            selected = selected[: maxFiles - reserve]
-        orderedTests = relatedTests + [path for path in testFiles if path not in relatedTests]
-        for testFile in orderedTests:
+        # 其余测试文件（无同名源码可对应）按现有顺序补齐
+        for testFile in testFiles:
             if len(selected) >= maxFiles:
                 break
             if testFile not in selected:

@@ -74,7 +74,6 @@ def test_java_dockerfiles_prefetch_test_runtime_dependencies():
     assert "mvn -B -q package" in getProfile("java-maven").dockerfile("maven:test")
     assert "--no-daemon test" in getProfile("java-gradle").dockerfile("gradle:test")
 
-
 def test_node_test_plan_prefers_npm_script(tmp_path: Path):
     (tmp_path / "package.json").write_text(
         json.dumps({"scripts": {"test": "mocha"}}), encoding="utf-8"
@@ -158,7 +157,9 @@ def test_context_prefers_related_test_files(tmp_path: Path):
     )
     paths = [item["path"] for item in pack["files"]]
     assert paths[0] == "src/core.js"
+    # 同名测试必须紧跟被测源码：上下文按字符预算从头截断，排在最后会被整体截掉
     assert paths[1] == "tests/core.test.js"
+    assert paths[2] == "tests/other.test.js"
 
 
 def test_context_reserves_slot_for_related_test_file(tmp_path: Path):

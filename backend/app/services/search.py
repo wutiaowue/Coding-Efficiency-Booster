@@ -28,6 +28,9 @@ TOKEN_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{1,}")
 CJK_PATTERN = re.compile(r"[\u4e00-\u9fff]{2,}")
 MAX_READ_BYTES = 256 * 1024
 MAX_CONTEXT_CHARS = 60000
+# 关键词命中窗口：前后留出足够上下文，避免窗口在方法/代码块中间截断导致模型凭空补全
+CONTEXT_LEAD_LINES = 8
+CONTEXT_TAIL_LINES = 20
 # 关键词未命中时的兜底窗口：小文件给全文，大文件给首尾两段，避免模型误判文件边界
 FALLBACK_FULL_FILE_LINES = 200
 FALLBACK_EDGE_LINES = 80
@@ -100,8 +103,8 @@ def _mergeRanges(matched: list[int], totalLines: int) -> list[tuple[int, int]]:
         return [(0, FALLBACK_EDGE_LINES), (totalLines - FALLBACK_EDGE_LINES, totalLines)]
     ranges: list[tuple[int, int]] = []
     for lineNo in matched:
-        start = max(0, lineNo - 8)
-        end = min(totalLines, lineNo + 12)
+        start = max(0, lineNo - CONTEXT_LEAD_LINES)
+        end = min(totalLines, lineNo + CONTEXT_TAIL_LINES)
         if ranges and start <= ranges[-1][1] + 10:
             ranges[-1] = (ranges[-1][0], max(ranges[-1][1], end))
         else:
@@ -126,11 +129,19 @@ def buildContextFiles(
         ranges = _mergeRanges(_matchingLineNumbers(lines, tokens), len(lines))
         snippetLines: list[str] = []
         rangeLabels: list[str] = []
+        previousEnd = 0
         for start, end in ranges:
+            if start > previousEnd:
+                snippetLines.append(f"      | ...（省略 L{previousEnd + 1}-L{start} 未展示）")
             rangeLabels.append(f"L{start + 1}-L{end}")
             for index in range(start, end):
                 snippetLines.append(f"{index + 1:>5} | {lines[index]}")
-            snippetLines.append("      | ...")
+            previousEnd = end
+        if previousEnd < len(lines):
+            snippetLines.append(
+                f"      | ...（文件共 {len(lines)} 行，L{previousEnd + 1}-L{len(lines)} 未展示，"
+                "文件并未在此结束，禁止据此补全）"
+            )
         snippet = truncate("\n".join(snippetLines), 8000)
         usedChars += len(snippet)
         role = "test" if profile.isTestFile(relative) else "source"
@@ -138,6 +149,7 @@ def buildContextFiles(
             {
                 "path": relative,
                 "ranges": ", ".join(rangeLabels),
+                "total_lines": len(lines),
                 "role": role,
                 "snippet": snippet,
             }

@@ -16,17 +16,24 @@ def result(exitCode: int, stdout: str = "", stderr: str = "") -> dict:
 
 
 class FakeDocker:
-    def __init__(self, results=None, hasPytest=True, failBuild=False):
+    def __init__(self, results=None, hasPytest=True, failBuild=False, imageExists=False):
         self.results = list(results or [])
         self._hasPytest = hasPytest
         self.failBuild = failBuild
+        self.imageExists = imageExists
         self.commands = []
 
-    async def buildDepsImage(self, taskId, repoDir, timeoutSec, dockerfile):
+    async def ensureDepsImage(self, tag, repoDir, timeoutSec, dockerfile):
+        self.tag = tag
         self.dockerfile = dockerfile
+        if self.imageExists:
+            return tag, True
         if self.failBuild:
             raise DockerInfraError("依赖镜像构建失败", "pip install failed")
-        return f"fake:{taskId}"
+        return tag, False
+
+    async def pruneDepsImages(self, keep=4):
+        return []
 
     async def hasPytest(self, imageTag):
         return self._hasPytest

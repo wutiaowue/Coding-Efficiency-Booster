@@ -4,7 +4,12 @@ from pathlib import Path
 
 from app.agents.context_builder import ContextBuilderAgent
 from app.config import AppSettings
-from app.services.languages import detectLanguage, getProfile, listProfiles
+from app.services.languages import (
+    dependencyImageTag,
+    detectLanguage,
+    getProfile,
+    listProfiles,
+)
 from app.services.search import buildContextFiles, iterSourceFiles
 
 
@@ -131,6 +136,28 @@ def test_context_snippet_covers_small_file_without_keyword(tmp_path: Path):
     assert "const value120 = 120;" in files[0]["snippet"]
 
 
+def test_context_window_extends_to_block_end(tmp_path: Path):
+    body = ["public class Demo {"] + [f"    // filler {i}" for i in range(60)]
+    body += [
+        "    void target() {",
+        '        String value = "parseThing";',
+        "    }",
+        "",
+        "    void other() {",
+        "    }",
+        "}",
+    ]
+    (tmp_path / "Demo.java").write_text("\n".join(body) + "\n", encoding="utf-8")
+
+    files, _ = buildContextFiles(
+        tmp_path, ["Demo.java"], {"parsething"}, getProfile("java-maven")
+    )
+    snippet = files[0]["snippet"]
+    after = snippet.split('String value = "parseThing";', 1)[1].split("| ...", 1)[0]
+    # 窗口尾部必须补到方法闭合行，避免模型把半截方法当成文件结尾
+    assert "|     }" in after
+
+
 def test_context_prefers_related_test_files(tmp_path: Path):
     (tmp_path / "src").mkdir()
     (tmp_path / "tests").mkdir()
@@ -189,6 +216,23 @@ def test_context_reserves_slot_for_related_test_file(tmp_path: Path):
     paths = [item["path"] for item in pack["files"]]
     assert len(paths) <= 2
     assert "tests/alpha.test.js" in paths
+
+
+def test_dependency_image_tag_reuses_and_invalidates(tmp_path: Path):
+    profile = getProfile("java-maven")
+    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+    dockerfile = profile.dockerfile("maven:3.9-eclipse-temurin-17")
+
+    first = dependencyImageTag(profile, tmp_path, dockerfile)
+    assert first.startswith("coding-assistant-deps:java-maven-")
+    assert dependencyImageTag(profile, tmp_path, dockerfile) == first
+
+    (tmp_path / "pom.xml").write_text("<project><dependencies/></project>", encoding="utf-8")
+    assert dependencyImageTag(profile, tmp_path, dockerfile) != first
+
+    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+    otherImage = profile.dockerfile("maven:3.9-eclipse-temurin-21")
+    assert dependencyImageTag(profile, tmp_path, otherImage) != first
 
 
 def test_iter_source_files_skips_dependencies(tmp_path: Path):

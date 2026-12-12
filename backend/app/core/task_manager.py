@@ -165,9 +165,8 @@ class TaskManager:
             await self._store.deleteSession(sessionId)
             for taskId in taskIds:
                 self._events.dropTask(taskId)
-            for task in runningTasks:
-                if task.image_tag:
-                    await self._docker.removeImage(task.image_tag)
+            # 依赖镜像按内容指纹复用，这里只做 LRU 清理，避免每次任务都重新下载依赖
+            await self._docker.pruneDepsImages(4)
             await asyncio.to_thread(self._workspace.cleanupTasks, taskIds)
 
     # ---------- 内部：校验与构造 ----------
@@ -259,7 +258,8 @@ class TaskManager:
                 with suppress(asyncio.CancelledError):
                     await executeTask
             if task.image_tag:
-                await self._docker.removeImage(task.image_tag)
+                # 镜像按依赖内容指纹命名并复用，任务结束只做 LRU 清理
+                await self._docker.pruneDepsImages(4)
                 task.image_tag = None
             task.asyncio_task = None
             await self._store.touchSession(task.session_id)

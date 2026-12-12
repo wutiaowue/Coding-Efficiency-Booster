@@ -11,6 +11,8 @@ from typing import Any
 from app.config import AppSettings
 from app.core.utils import utcNowIso
 
+DEPENDENCY_IMAGE_PREFIX = "coding-assistant-deps"
+
 IGNORE_PATTERNS = shutil.ignore_patterns(
     ".git",
     "__pycache__",
@@ -157,26 +159,54 @@ def _killContainersSync(containerIds: list[str]) -> None:
         client.close()
 
 
-def _removeImageSync(tag: str) -> None:
+def _imageExistsSync(tag: str) -> bool:
     import docker
 
     client = docker.from_env(timeout=10)
     try:
-        client.images.remove(tag, force=True)
+        client.images.get(tag)
+        return True
     except Exception:
-        pass
+        return False
     finally:
         client.close()
+
+
+def _pruneImagesSync(prefix: str, keep: int) -> list[str]:
+    """按创建时间保留最近 keep 个依赖镜像，淘汰更早的，避免磁盘无限增长。"""
+    import docker
+
+    client = docker.from_env(timeout=10)
+    removed: list[str] = []
+    try:
+        collected: list[tuple[str, str]] = []
+        for image in client.images.list(name=prefix):
+            created = str(image.attrs.get("Created", ""))
+            for tag in image.tags or []:
+                if tag.startswith(f"{prefix}:"):
+                    collected.append((created, tag))
+        collected.sort(reverse=True)
+        for _, tag in collected[max(keep, 1):]:
+            try:
+                client.images.remove(tag, force=True)
+                removed.append(tag)
+            except Exception:
+                continue
+    finally:
+        client.close()
+    return removed
 
 
 class DockerService:
     def __init__(self, settings: AppSettings) -> None:
         self._settings = settings
 
-    async def buildDepsImage(
-        self, taskId: str, repoDir: Path, timeoutSec: int, dockerfile: str
-    ) -> str:
-        tag = f"coding-assistant-deps:{taskId}".lower()
+    async def ensureDepsImage(
+        self, tag: str, repoDir: Path, timeoutSec: int, dockerfile: str
+    ) -> tuple[str, bool]:
+        """依赖镜像按内容指纹复用：已存在则跳过构建，直接复用镜像内预置的依赖缓存。"""
+        if await asyncio.to_thread(_imageExistsSync, tag):
+            return tag, True
         buildContext = repoDir.parent / ".docker-context"
         if buildContext.exists():
             await asyncio.to_thread(shutil.rmtree, buildContext, True)
@@ -186,12 +216,15 @@ class DockerService:
         (buildContext / "Dockerfile").write_text(dockerfile, encoding="utf-8")
         try:
             # 多语言镜像首次构建需要下载依赖（Maven/Gradle 可能耗时数分钟），放宽构建超时
-            _, logs = await asyncio.to_thread(
+            await asyncio.to_thread(
                 _buildImageSync, buildContext, tag, max(timeoutSec, 1800)
             )
-            return tag
+            return tag, False
         finally:
             await asyncio.to_thread(shutil.rmtree, buildContext, True)
+
+    async def pruneDepsImages(self, keep: int = 4) -> list[str]:
+        return await asyncio.to_thread(_pruneImagesSync, DEPENDENCY_IMAGE_PREFIX, keep)
 
     async def hasPytest(self, imageTag: str) -> bool:
         return await asyncio.to_thread(_hasModuleSync, imageTag, "pytest")
@@ -217,10 +250,6 @@ class DockerService:
     async def killTaskContainers(self, containerIds: list[str]) -> None:
         if containerIds:
             await asyncio.to_thread(_killContainersSync, containerIds)
-
-    async def removeImage(self, tag: str | None) -> None:
-        if tag:
-            await asyncio.to_thread(_removeImageSync, tag)
 
 
 def makeInfraVerification(

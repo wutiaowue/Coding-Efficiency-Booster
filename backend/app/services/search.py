@@ -28,6 +28,7 @@ TOKEN_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{1,}")
 CJK_PATTERN = re.compile(r"[\u4e00-\u9fff]{2,}")
 MAX_READ_BYTES = 256 * 1024
 MAX_CONTEXT_CHARS = 60000
+MAX_SNIPPET_CHARS = 8000
 # 关键词命中窗口：前后留出足够上下文，避免窗口在方法/代码块中间截断导致模型凭空补全
 CONTEXT_LEAD_LINES = 8
 CONTEXT_TAIL_LINES = 20
@@ -96,7 +97,28 @@ def _matchingLineNumbers(lines: list[str], tokens: set[str]) -> list[int]:
     return matched
 
 
-def _mergeRanges(matched: list[int], totalLines: int) -> list[tuple[int, int]]:
+BLOCK_CLOSERS = ("}", "};", "});", "end", "end;")
+
+
+def _lineIndent(line: str) -> int:
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def _extendToBlockEnd(
+    lines: list[str], start: int, end: int, limit: int = 80
+) -> int:
+    """窗口尾部停在代码块中间时向后扩展到闭合行，避免模型把半截方法当成文件结尾。"""
+    if end >= len(lines):
+        return len(lines)
+    baseIndent = _lineIndent(lines[start]) if start < len(lines) else 0
+    for index in range(end, min(len(lines), end + limit)):
+        if lines[index].strip() in BLOCK_CLOSERS and _lineIndent(lines[index]) <= baseIndent:
+            return index + 1
+    return end
+
+
+def _mergeRanges(lines: list[str], matched: list[int]) -> list[tuple[int, int]]:
+    totalLines = len(lines)
     if not matched:
         if totalLines <= FALLBACK_FULL_FILE_LINES:
             return [(0, totalLines)] if totalLines else []
@@ -104,7 +126,7 @@ def _mergeRanges(matched: list[int], totalLines: int) -> list[tuple[int, int]]:
     ranges: list[tuple[int, int]] = []
     for lineNo in matched:
         start = max(0, lineNo - CONTEXT_LEAD_LINES)
-        end = min(totalLines, lineNo + CONTEXT_TAIL_LINES)
+        end = _extendToBlockEnd(lines, start, min(totalLines, lineNo + CONTEXT_TAIL_LINES))
         if ranges and start <= ranges[-1][1] + 10:
             ranges[-1] = (ranges[-1][0], max(ranges[-1][1], end))
         else:
@@ -112,6 +134,19 @@ def _mergeRanges(matched: list[int], totalLines: int) -> list[tuple[int, int]]:
     if len(ranges) > 3:
         ranges = ranges[:3]
     return ranges
+
+
+def _joinSnippet(lines: list[str], limit: int) -> str:
+    """按整行截断片段，避免把某一行从中间切断后模型看到残缺上下文。"""
+    out: list[str] = []
+    used = 0
+    for line in lines:
+        if used + len(line) + 1 > limit:
+            out.append(f"      | ...（片段已超过 {limit} 字符，后续内容未展示）")
+            break
+        out.append(line)
+        used += len(line) + 1
+    return "\n".join(out)
 
 
 def buildContextFiles(
@@ -126,7 +161,7 @@ def buildContextFiles(
         path = repoDir / relative
         text = _readText(path)
         lines = text.splitlines()
-        ranges = _mergeRanges(_matchingLineNumbers(lines, tokens), len(lines))
+        ranges = _mergeRanges(lines, _matchingLineNumbers(lines, tokens))
         snippetLines: list[str] = []
         rangeLabels: list[str] = []
         previousEnd = 0
@@ -142,7 +177,7 @@ def buildContextFiles(
                 f"      | ...（文件共 {len(lines)} 行，L{previousEnd + 1}-L{len(lines)} 未展示，"
                 "文件并未在此结束，禁止据此补全）"
             )
-        snippet = truncate("\n".join(snippetLines), 8000)
+        snippet = _joinSnippet(snippetLines, MAX_SNIPPET_CHARS)
         usedChars += len(snippet)
         role = "test" if profile.isTestFile(relative) else "source"
         files.append(

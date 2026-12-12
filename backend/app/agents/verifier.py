@@ -10,7 +10,12 @@ from typing import Callable
 from app.config import AppSettings
 from app.core.utils import sanitizeForClient, utcNowIso
 from app.services.docker import DockerInfraError, DockerService, makeInfraVerification
-from app.services.languages import LanguageProfile, detectLanguage, getProfile
+from app.services.languages import (
+    LanguageProfile,
+    dependencyImageTag,
+    detectLanguage,
+    getProfile,
+)
 from app.services.search import iterSourceFiles
 from app.sessions.models import TaskRecord
 
@@ -73,14 +78,19 @@ class VerifierAgent:
         image = profile.image(self._settings)
         imageTag = task.image_tag
         if not imageTag:
-            log("info", f"构建任务依赖镜像（语言：{profile.name}，基础镜像：{image}）")
+            dockerfile = profile.dockerfile(image)
+            tag = dependencyImageTag(profile, repoDir, dockerfile)
+            log("info", f"准备验证镜像（语言：{profile.name}，基础镜像：{image}）")
             task.build_in_progress_since = time.monotonic()
             try:
-                imageTag = await self._docker.buildDepsImage(
-                    task.id, repoDir, containerTimeout, profile.dockerfile(image)
+                imageTag, reused = await self._docker.ensureDepsImage(
+                    tag, repoDir, containerTimeout, dockerfile
                 )
                 task.image_tag = imageTag
-                log("ok", "依赖镜像构建完成")
+                if reused:
+                    log("ok", "复用已预置的依赖镜像（跳过构建，直接使用镜像内的依赖缓存）")
+                else:
+                    log("ok", "依赖镜像构建完成")
             except DockerInfraError as exc:
                 log("err", f"验证环境异常：{exc.message}")
                 task.baseline_collected = True

@@ -6,6 +6,7 @@ diff 与审查链路（PRD 8.1）。
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +44,10 @@ class LanguageProfile:
 
     def isTestFile(self, relative: str) -> bool:
         return False
+
+    def dependencyFiles(self, repoDir: Path) -> list[str]:
+        """决定依赖安装结果的清单文件；用于给依赖镜像打内容指纹，实现跨任务复用。"""
+        return [item for item in self.markers if (repoDir / item).exists()]
 
     def testCandidates(self, repoDir: Path) -> list[TestPlan]:
         return []
@@ -90,6 +95,20 @@ RUN python -m pip install -U pip setuptools wheel pytest \\
             or name.endswith("_test.py")
             or any(relative.startswith(f"{item}/") or f"/{item}/" in relative for item in self.testDirs)
         )
+
+    def dependencyFiles(self, repoDir: Path) -> list[str]:
+        candidates = (
+            "requirements.txt",
+            "requirements-dev.txt",
+            "requirements_dev.txt",
+            "requirements-test.txt",
+            "pyproject.toml",
+            "setup.py",
+            "setup.cfg",
+            "uv.lock",
+            "poetry.lock",
+        )
+        return [item for item in candidates if (repoDir / item).exists()]
 
     def testCandidates(self, repoDir: Path) -> list[TestPlan]:
         return [
@@ -161,6 +180,16 @@ WORKDIR /workspace
             break
         return any(relative.startswith(f"{item}/") or f"/{item}/" in relative for item in self.testDirs)
 
+    def dependencyFiles(self, repoDir: Path) -> list[str]:
+        candidates = (
+            "package.json",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+            ".npmrc",
+        )
+        return [item for item in candidates if (repoDir / item).exists()]
+
     def _packageJson(self, repoDir: Path) -> dict:
         try:
             return json.loads((repoDir / "package.json").read_text(encoding="utf-8", errors="ignore"))
@@ -214,6 +243,9 @@ RUN go mod download
     def isTestFile(self, relative: str) -> bool:
         return Path(relative).name.endswith("_test.go")
 
+    def dependencyFiles(self, repoDir: Path) -> list[str]:
+        return [item for item in ("go.mod", "go.sum") if (repoDir / item).exists()]
+
     def testCandidates(self, repoDir: Path) -> list[TestPlan]:
         return [TestPlan(kind="go-test", command=["go", "test", "./..."], text="go test ./...")]
 
@@ -242,6 +274,14 @@ RUN mvn -B -q package || mvn -B -q package || true
 
     def isTestFile(self, relative: str) -> bool:
         return relative.startswith("src/test/") or "/src/test/" in relative
+
+    def dependencyFiles(self, repoDir: Path) -> list[str]:
+        # 多模块工程：所有 pom.xml 都会影响依赖解析结果
+        return sorted(
+            path.relative_to(repoDir).as_posix()
+            for path in repoDir.rglob("pom.xml")
+            if ".git" not in path.relative_to(repoDir).parts
+        )
 
     def testCandidates(self, repoDir: Path) -> list[TestPlan]:
         return [TestPlan(kind="maven", command=["mvn", "-B", "test"], text="mvn -B test")]
@@ -274,6 +314,16 @@ RUN (if [ -x ./gradlew ]; then ./gradlew --no-daemon test; else gradle --no-daem
 
     def isTestFile(self, relative: str) -> bool:
         return relative.startswith("src/test/") or "/src/test/" in relative
+
+    def dependencyFiles(self, repoDir: Path) -> list[str]:
+        candidates = (
+            "build.gradle",
+            "build.gradle.kts",
+            "settings.gradle",
+            "settings.gradle.kts",
+            "gradle/wrapper/gradle-wrapper.properties",
+        )
+        return [item for item in candidates if (repoDir / item).exists()]
 
     def testCandidates(self, repoDir: Path) -> list[TestPlan]:
         if (repoDir / "gradlew").exists():
@@ -325,3 +375,15 @@ def detectLanguage(repoDir: Path) -> DetectedLanguage | None:
         if marker is not None:
             return DetectedLanguage(profile=profile, marker=marker)
     return None
+
+
+def dependencyImageTag(profile: LanguageProfile, repoDir: Path, dockerfile: str) -> str:
+    """依赖镜像标签：由语言、Dockerfile 与依赖清单内容决定，相同依赖直接复用镜像（~/.m2 已预置）。"""
+    digest = hashlib.sha256()
+    digest.update(profile.id.encode("utf-8"))
+    digest.update(dockerfile.encode("utf-8"))
+    for relative in profile.dependencyFiles(repoDir):
+        digest.update(relative.encode("utf-8"))
+        fileDigest = hashlib.sha256((repoDir / relative).read_bytes()).hexdigest()
+        digest.update(fileDigest.encode("utf-8"))
+    return f"coding-assistant-deps:{profile.id}-{digest.hexdigest()[:12]}"

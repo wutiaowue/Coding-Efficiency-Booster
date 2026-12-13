@@ -1,8 +1,8 @@
-import { api, ApiError, streamAiChat } from "./api.js?v=20261213-19";
-import { initTheme } from "./theme.js?v=20261213-19";
-import { TaskStreamManager } from "./stream.js?v=20261213-19";
-import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-19";
-import { renderMarkdown } from "./utils/markdown.js?v=20261213-19";
+import { api, ApiError, streamAiChat } from "./api.js?v=20261213-21";
+import { initTheme } from "./theme.js?v=20261213-21";
+import { TaskStreamManager } from "./stream.js?v=20261213-21";
+import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-21";
+import { renderMarkdown } from "./utils/markdown.js?v=20261213-21";
 import {
   AI_PANEL_DEFAULT_WIDTH,
   AI_PANEL_STORAGE_KEY,
@@ -10,7 +10,7 @@ import {
   SIDEBAR_STORAGE_KEY,
   clampAiPanelWidth,
   clampSidebarWidth,
-} from "./utils/layout.js?v=20261213-19";
+} from "./utils/layout.js?v=20261213-21";
 import {
   escapeHtml,
   formatTime,
@@ -21,7 +21,7 @@ import {
   renderProjectHistory,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-19";
+} from "./render.js?v=20261213-21";
 
 const state = {
   sessions: [],
@@ -58,13 +58,11 @@ const state = {
   aiHistory: {
     mode: "latest",
     q: "",
-    repo: "",
     page: 1,
     pageSize: 10,
     loading: false,
     error: "",
     data: null,
-    repos: [],
     collapsed: new Set(),
     seq: 0,
   },
@@ -635,38 +633,14 @@ async function openAiHistory() {
   if (search) search.value = state.aiHistory.q;
   const pageSize = document.getElementById("aiHistoryPageSize");
   if (pageSize) pageSize.value = String(state.aiHistory.pageSize);
-  await Promise.all([loadAiHistoryRepos(), loadAiHistoryList()]);
+  await loadAiHistoryList();
 }
 
 function closeAiHistory() {
   document.getElementById("aiHistoryModal")?.classList.add("hidden");
 }
 
-async function loadAiHistoryRepos() {
-  try {
-    const payload = await api.listAiConversationRepos();
-    state.aiHistory.repos = payload.data || [];
-  } catch (error) {
-    state.aiHistory.repos = [];
-  }
-  renderAiHistoryRepoOptions();
-}
-
-function renderAiHistoryRepoOptions() {
-  const select = document.getElementById("aiHistoryRepo");
-  if (!select) return;
-  const current = state.aiHistory.repo;
-  const options = ['<option value="">全部仓库</option>'];
-  for (const repo of state.aiHistory.repos) {
-    options.push(
-      `<option value="${escapeHtml(repo.repo_slug)}">${escapeHtml(repo.repo_full_name)}（${repo.total}）</option>`,
-    );
-  }
-  select.innerHTML = options.join("");
-  select.value = current;
-}
-
-/** 两种模式共用同一套 page/q/repo/pageSize，模式切换不重置分页与筛选。 */
+/** 两种模式共用同一套 page/q/pageSize，模式切换不重置分页与筛选。 */
 async function loadAiHistoryList() {
   const history = state.aiHistory;
   const seq = ++history.seq;
@@ -677,7 +651,6 @@ async function loadAiHistoryList() {
     const payload = await api.listAiConversations({
       mode: history.mode,
       q: history.q,
-      repo: history.repo,
       page: history.page,
       pageSize: history.pageSize,
     });
@@ -1986,11 +1959,6 @@ function bindEvents() {
     history.page = 1;
     clearTimeout(aiHistorySearchTimer);
     aiHistorySearchTimer = window.setTimeout(() => loadAiHistoryList(), 300);
-  });
-  document.getElementById("aiHistoryRepo")?.addEventListener("change", (event) => {
-    state.aiHistory.repo = event.target.value;
-    state.aiHistory.page = 1;
-    loadAiHistoryList();
   });
   document.getElementById("aiHistoryPageSize")?.addEventListener("change", (event) => {
     state.aiHistory.pageSize = Number(event.target.value) || 10;

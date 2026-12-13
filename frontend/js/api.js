@@ -100,7 +100,6 @@ export const api = {
     if (repo) params.set("repo", repo);
     return request("GET", `/api/v1/ai/conversations?${params.toString()}`);
   },
-  listAiConversationRepos: () => request("GET", "/api/v1/ai/conversations/repos"),
   stopTask: (taskId) =>
     request("POST", `/api/v1/tasks/${encodeURIComponent(taskId)}/stop`, { body: {} }),
   rerunTask: (taskId) =>

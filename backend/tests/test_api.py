@@ -417,13 +417,6 @@ def test_ai_conversation_list_modes_and_filters(client):
     repoFiltered = client.get("/api/v1/ai/conversations?mode=latest&repo=pallets/flask")
     assert [item["id"] for item in repoFiltered.json()["data"]["items"]] == [third["id"]]
 
-    repos = client.get("/api/v1/ai/conversations/repos")
-    assert repos.status_code == 200
-    assert [item["repo_full_name"] for item in repos.json()["data"]] == [
-        "octocat/Hello-World",
-        "pallets/flask",
-    ]
-
     assert client.get("/api/v1/ai/conversations?mode=unknown").status_code == 422
     assert client.get("/api/v1/ai/conversations?page_size=101").status_code == 422
 

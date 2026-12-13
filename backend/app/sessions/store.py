@@ -869,22 +869,6 @@ class SqliteStore:
             },
         }
 
-    def listAiConversationRepos(self) -> list[dict[str, Any]]:
-        """返回存在对话历史的仓库列表，供筛选下拉使用。"""
-        rows = self._rows(
-            "SELECT repo_slug, repo_full_name, COUNT(*) AS total,"
-            " MAX(updated_at) AS last_modified FROM ai_conversations"
-            " GROUP BY repo_slug ORDER BY last_modified DESC, repo_slug ASC"
-        )
-        return [
-            {
-                "repo_slug": row["repo_slug"],
-                "repo_full_name": row["repo_full_name"],
-                "total": int(row["total"]),
-            }
-            for row in rows
-        ]
-
     def _migrateAiConversations(self) -> None:
         """把旧版按仓库平铺的 AI 消息归入每个仓库的默认对话。"""
         with self._lock:

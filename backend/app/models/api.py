@@ -408,14 +408,3 @@ class AiChatConversationListData(BaseModel):
 class AiChatConversationListResponse(BaseModel):
     data: AiChatConversationListData
     trace_id: str
-
-
-class AiChatRepoOption(BaseModel):
-    repo_slug: str
-    repo_full_name: str
-    total: int
-
-
-class AiChatRepoListResponse(BaseModel):
-    data: list[AiChatRepoOption]
-    trace_id: str

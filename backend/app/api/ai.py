@@ -23,7 +23,6 @@ from app.core.errors import ApiError, badRequest, notFound
 from app.models.api import (
     AiChatConversationListResponse,
     AiChatHistoryResponse,
-    AiChatRepoListResponse,
 )
 from app.models.api_requests import AiChatStreamRequest, AiAttachmentPayload
 from app.services.ai_chat import AiChatError
@@ -209,13 +208,6 @@ async def listAiConversations(
         pageSize=page_size,
     )
     return envelope(result)
-
-
-@router.get("/ai/conversations/repos", response_model=AiChatRepoListResponse)
-async def listAiConversationRepos(request: Request) -> dict:
-    runtime = getRuntime(request)
-    items = await asyncio.to_thread(runtime.store.listAiConversationRepos)
-    return envelope(items)
 
 
 @router.get("/ai/chat/history", response_model=AiChatHistoryResponse)

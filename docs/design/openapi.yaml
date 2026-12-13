@@ -719,25 +719,6 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
-  /api/v1/ai/conversations/repos:
-    get:
-      tags: [AI]
-      summary: 有历史记录的仓库列表
-      description: 供历史记录管理弹窗的仓库筛选下拉使用，按最近修改倒序。
-      operationId: listAiConversationRepos
-      responses:
-        "200":
-          description: 仓库列表
-          headers:
-            X-Trace-Id:
-              $ref: "#/components/headers/XTraceId"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AiChatRepoListResponse"
-        "500":
-          $ref: "#/components/responses/InternalError"
-
 components:
   securitySchemes: {}
 
@@ -1577,28 +1558,6 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/AiChatConversationListData"
-        trace_id:
-          type: string
-
-    AiChatRepoOption:
-      type: object
-      required: [repo_slug, repo_full_name, total]
-      properties:
-        repo_slug:
-          type: string
-        repo_full_name:
-          type: string
-        total:
-          type: integer
-
-    AiChatRepoListResponse:
-      type: object
-      required: [data, trace_id]
-      properties:
-        data:
-          type: array
-          items:
-            $ref: "#/components/schemas/AiChatRepoOption"
         trace_id:
           type: string
 

@@ -243,9 +243,6 @@ def test_list_ai_conversations_grouped_and_pagination(tmp_path):
     assert last["groups"][0]["repo_full_name"] == "pallets/flask"
     assert [record["id"] for record in last["groups"][0]["records"]] == [third["id"]]
 
-    repos = store.listAiConversationRepos()
-    assert [item["repo_full_name"] for item in repos] == ["octocat/Hello-World", "pallets/flask"]
-
 
 def test_list_ai_conversations_empty_and_clamped_pages(tmp_path):
     store = makeStore(tmp_path)

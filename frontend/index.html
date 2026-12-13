@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <title>编码提效助手</title>
-  <link rel="stylesheet" href="./styles.css?v=20261213-14" />
+  <link rel="stylesheet" href="./styles.css?v=20261213-15" />
 </head>
 <body>
   <div class="app-shell">
@@ -165,7 +165,11 @@
         <div class="ai-title">问 AI</div>
         <div class="ai-sub" id="aiRepoLabel">未选择项目</div>
       </div>
-      <button class="ai-close" id="aiCloseBtn" type="button" aria-label="收起 AI 面板">×</button>
+      <div class="ai-head-actions">
+        <button class="ai-head-btn" id="aiNewChatBtn" type="button" data-action="ai-new-chat" title="开始一个新的对话">新对话</button>
+        <button class="ai-head-btn" id="aiHistoryBtn" type="button" data-action="open-ai-history" title="管理 AI 历史记录">历史</button>
+        <button class="ai-close" id="aiCloseBtn" type="button" aria-label="收起 AI 面板">×</button>
+      </div>
     </header>
 
     <div class="ai-quick" role="group" aria-label="快捷提问">
@@ -191,6 +195,44 @@
     </div>
   </aside>
 
-  <script type="module" src="./js/app.js?v=20261213-14"></script>
+  <div class="modal hidden" id="aiHistoryModal" role="dialog" aria-modal="true" aria-label="AI 历史记录">
+    <div class="modal-card ai-history-card">
+      <div class="ai-history-head">
+        <div>
+          <h2>AI 历史记录</h2>
+          <p class="ai-history-sub" id="aiHistorySummary">共 0 条记录</p>
+        </div>
+        <button class="btn btn-ghost" type="button" data-action="close-ai-history">关闭</button>
+      </div>
+
+      <div class="ai-history-toolbar">
+        <div class="ai-history-modes" role="group" aria-label="展示模式">
+          <button class="ai-mode active" type="button" data-action="ai-history-mode" data-mode="latest">最新修改</button>
+          <button class="ai-mode" type="button" data-action="ai-history-mode" data-mode="grouped">按仓库分组</button>
+        </div>
+        <input id="aiHistorySearch" type="search" placeholder="搜索标题或仓库" autocomplete="off" />
+        <select id="aiHistoryRepo" aria-label="按仓库筛选">
+          <option value="">全部仓库</option>
+        </select>
+        <select id="aiHistoryPageSize" aria-label="每页条数">
+          <option value="10">10 条/页</option>
+          <option value="20">20 条/页</option>
+          <option value="50">50 条/页</option>
+        </select>
+      </div>
+
+      <div class="ai-history-body" id="aiHistoryBody"></div>
+
+      <div class="ai-history-foot">
+        <span id="aiHistoryPageInfo">第 1 / 1 页</span>
+        <div class="ai-history-pager">
+          <button class="btn btn-small" id="aiHistoryPrev" type="button" data-action="ai-history-page" data-page="prev">上一页</button>
+          <button class="btn btn-small" id="aiHistoryNext" type="button" data-action="ai-history-page" data-page="next">下一页</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js?v=20261213-15"></script>
 </body>
 </html>

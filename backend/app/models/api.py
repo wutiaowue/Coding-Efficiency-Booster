@@ -359,6 +359,8 @@ class AiChatMessage(BaseModel):
 
 class AiChatHistoryData(BaseModel):
     repo: str
+    conversation_id: str | None = None
+    title: str | None = None
     model: str
     provider: str
     configured: bool
@@ -367,4 +369,53 @@ class AiChatHistoryData(BaseModel):
 
 class AiChatHistoryResponse(BaseModel):
     data: AiChatHistoryData
+    trace_id: str
+
+
+class AiChatConversation(BaseModel):
+    id: str
+    repo_slug: str
+    repo_full_name: str
+    title: str
+    operator: str
+    message_count: int = 0
+    created_at: str
+    updated_at: str
+
+
+class AiChatGroup(BaseModel):
+    repo_slug: str
+    repo_full_name: str
+    total: int
+    last_modified: str
+    records: list[AiChatConversation] = Field(default_factory=list)
+
+
+class AiChatPagination(BaseModel):
+    page: int
+    page_size: int
+    total: int
+    total_pages: int
+
+
+class AiChatConversationListData(BaseModel):
+    mode: str
+    items: list[AiChatConversation] = Field(default_factory=list)
+    groups: list[AiChatGroup] = Field(default_factory=list)
+    pagination: AiChatPagination
+
+
+class AiChatConversationListResponse(BaseModel):
+    data: AiChatConversationListData
+    trace_id: str
+
+
+class AiChatRepoOption(BaseModel):
+    repo_slug: str
+    repo_full_name: str
+    total: int
+
+
+class AiChatRepoListResponse(BaseModel):
+    data: list[AiChatRepoOption]
     trace_id: str

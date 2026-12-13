@@ -1,7 +1,7 @@
-import { api, ApiError, streamAiChat } from "./api.js?v=20261213-14";
-import { initTheme } from "./theme.js?v=20261213-14";
-import { TaskStreamManager } from "./stream.js?v=20261213-14";
-import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-14";
+import { api, ApiError, streamAiChat } from "./api.js?v=20261213-15";
+import { initTheme } from "./theme.js?v=20261213-15";
+import { TaskStreamManager } from "./stream.js?v=20261213-15";
+import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-15";
 import {
   escapeHtml,
   formatTime,
@@ -12,7 +12,7 @@ import {
   renderProjectHistory,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-14";
+} from "./render.js?v=20261213-15";
 
 const state = {
   sessions: [],
@@ -33,6 +33,8 @@ const state = {
   ai: {
     open: false,
     repoName: "",
+    conversationId: null,
+    conversationTitle: "",
     model: "",
     configured: true,
     messages: [],
@@ -43,6 +45,19 @@ const state = {
     quotes: [],
     attachments: [],
     lastPayload: null,
+  },
+  aiHistory: {
+    mode: "latest",
+    q: "",
+    repo: "",
+    page: 1,
+    pageSize: 10,
+    loading: false,
+    error: "",
+    data: null,
+    repos: [],
+    collapsed: new Set(),
+    seq: 0,
   },
   system: null,
   settings: null,
@@ -64,6 +79,7 @@ let overviewRequestSeq = 0;
 let historyRequestSeq = 0;
 let aiHistorySeq = 0;
 let aiRenderTimer = null;
+let aiHistorySearchTimer = null;
 let projectCard = null;
 const refreshTimers = new Map();
 
@@ -352,6 +368,8 @@ function refreshAiContext() {
   }
   if (state.ai.repoName === repo) return;
   state.ai.repoName = repo;
+  state.ai.conversationId = null;
+  state.ai.conversationTitle = "";
   state.ai.model = "";
   state.ai.messages = [];
   state.ai.historyError = "";
@@ -368,20 +386,23 @@ function updateAiRepoLabel() {
     label.textContent = "未选择项目";
     return;
   }
-  label.textContent = state.ai.model
-    ? `${state.ai.repoName} · ${state.ai.model}`
+  const suffix = state.ai.conversationTitle || state.ai.model;
+  label.textContent = suffix
+    ? `${state.ai.repoName} · ${suffix}`
     : state.ai.repoName;
 }
 
-async function loadAiHistory(repo) {
+async function loadAiHistory(repo, conversationId = null) {
   const seq = ++aiHistorySeq;
   state.ai.loadingHistory = true;
   state.ai.historyError = "";
   renderAiMessages();
   try {
-    const payload = await api.getAiChatHistory(repo);
+    const payload = await api.getAiChatHistory(repo, conversationId);
     if (seq !== aiHistorySeq) return;
     const data = payload.data || {};
+    state.ai.conversationId = data.conversation_id || null;
+    state.ai.conversationTitle = data.title || "";
     state.ai.model = data.model || "";
     state.ai.configured = data.configured !== false;
     state.ai.messages = (data.messages || []).map(normalizeAiMessage);
@@ -395,6 +416,231 @@ async function loadAiHistory(repo) {
       renderAiMessages();
     }
   }
+}
+
+/** 开启一个尚未落库的新对话：发送首条问题后由后端创建线程。 */
+function newAiConversation() {
+  const ai = state.ai;
+  if (!ai.repoName) {
+    showToast("请先生成或选择项目总结后再问 AI", "error");
+    return;
+  }
+  if (ai.streaming) ai.abort?.abort();
+  ai.conversationId = null;
+  ai.conversationTitle = "";
+  ai.messages = [];
+  ai.historyError = "";
+  ai.lastPayload = null;
+  clearAiQuotes();
+  clearAiAttachments();
+  updateAiRepoLabel();
+  renderAiMessages();
+  document.getElementById("aiInput")?.focus();
+  showToast("已开始新对话", "ok");
+}
+
+/* ---------------- AI 历史记录管理 ---------------- */
+
+async function openAiHistory() {
+  const modal = document.getElementById("aiHistoryModal");
+  if (!modal) return;
+  if (!state.ai.repoName) {
+    showToast("请先生成或选择项目总结后再问 AI", "error");
+    return;
+  }
+  modal.classList.remove("hidden");
+  const search = document.getElementById("aiHistorySearch");
+  if (search) search.value = state.aiHistory.q;
+  const pageSize = document.getElementById("aiHistoryPageSize");
+  if (pageSize) pageSize.value = String(state.aiHistory.pageSize);
+  await Promise.all([loadAiHistoryRepos(), loadAiHistoryList()]);
+}
+
+function closeAiHistory() {
+  document.getElementById("aiHistoryModal")?.classList.add("hidden");
+}
+
+async function loadAiHistoryRepos() {
+  try {
+    const payload = await api.listAiConversationRepos();
+    state.aiHistory.repos = payload.data || [];
+  } catch (error) {
+    state.aiHistory.repos = [];
+  }
+  renderAiHistoryRepoOptions();
+}
+
+function renderAiHistoryRepoOptions() {
+  const select = document.getElementById("aiHistoryRepo");
+  if (!select) return;
+  const current = state.aiHistory.repo;
+  const options = ['<option value="">全部仓库</option>'];
+  for (const repo of state.aiHistory.repos) {
+    options.push(
+      `<option value="${escapeHtml(repo.repo_slug)}">${escapeHtml(repo.repo_full_name)}（${repo.total}）</option>`,
+    );
+  }
+  select.innerHTML = options.join("");
+  select.value = current;
+}
+
+/** 两种模式共用同一套 page/q/repo/pageSize，模式切换不重置分页与筛选。 */
+async function loadAiHistoryList() {
+  const history = state.aiHistory;
+  const seq = ++history.seq;
+  history.loading = true;
+  history.error = "";
+  renderAiHistory();
+  try {
+    const payload = await api.listAiConversations({
+      mode: history.mode,
+      q: history.q,
+      repo: history.repo,
+      page: history.page,
+      pageSize: history.pageSize,
+    });
+    if (seq !== history.seq) return;
+    history.data = payload.data || null;
+    history.page = payload.data?.pagination?.page || history.page;
+  } catch (error) {
+    if (seq !== history.seq) return;
+    history.error = error.message || "历史记录加载失败";
+    history.data = null;
+  } finally {
+    if (seq === history.seq) {
+      history.loading = false;
+      renderAiHistory();
+    }
+  }
+}
+
+function setAiHistoryMode(mode) {
+  const history = state.aiHistory;
+  if (history.mode === mode) return;
+  history.mode = mode;
+  // 两种模式数据结构不同，先清空旧数据避免短暂错位；分页与筛选保持不变
+  history.data = null;
+  loadAiHistoryList();
+}
+
+function changeAiHistoryPage(direction) {
+  const history = state.aiHistory;
+  const pagination = history.data?.pagination;
+  if (!pagination) return;
+  const nextPage = direction === "prev" ? history.page - 1 : history.page + 1;
+  if (nextPage < 1 || nextPage > pagination.total_pages) return;
+  history.page = nextPage;
+  loadAiHistoryList();
+}
+
+function renderAiHistory() {
+  const body = document.getElementById("aiHistoryBody");
+  if (!body) return;
+  const history = state.aiHistory;
+  document.querySelectorAll('[data-action="ai-history-mode"]').forEach((button) => {
+    button.classList.toggle("active", button.dataset.mode === history.mode);
+  });
+  if (history.loading && !history.data) {
+    body.innerHTML = '<div class="ai-history-state">正在加载历史记录…</div>';
+    updateAiHistoryFoot(null);
+    return;
+  }
+  if (history.error) {
+    body.innerHTML = `<div class="ai-history-state error">${escapeHtml(history.error)}</div>`;
+    updateAiHistoryFoot(null);
+    return;
+  }
+  const data = history.data;
+  if (!data) {
+    body.innerHTML = '<div class="ai-history-state">暂无历史记录</div>';
+    updateAiHistoryFoot(null);
+    return;
+  }
+  if (history.mode === "grouped") {
+    body.innerHTML = data.groups.length
+      ? data.groups.map(renderAiHistoryGroup).join("")
+      : '<div class="ai-history-state">没有匹配的历史记录</div>';
+  } else {
+    body.innerHTML = data.items.length
+      ? data.items.map((item) => renderAiHistoryItem(item, true)).join("")
+      : '<div class="ai-history-state">没有匹配的历史记录</div>';
+  }
+  updateAiHistoryFoot(data.pagination);
+}
+
+function renderAiHistoryItem(record, showRepo) {
+  return `
+    <button class="ai-history-item" type="button" data-action="ai-history-record"
+      data-id="${escapeHtml(record.id)}" data-repo="${escapeHtml(record.repo_slug)}">
+      <span class="ai-history-item-main">
+        <span class="ai-history-title">${escapeHtml(record.title || "未命名对话")}</span>
+        <span class="ai-history-meta">
+          ${showRepo ? `<span class="ai-history-repo">${escapeHtml(record.repo_full_name)}</span>` : ""}
+          <span>${escapeHtml(record.operator || "本机用户")}</span>
+          <span>${record.message_count} 条消息</span>
+          <span>最后修改 ${formatTime(record.updated_at, true)}</span>
+        </span>
+      </span>
+    </button>`;
+}
+
+function renderAiHistoryGroup(group) {
+  const open = !state.aiHistory.collapsed.has(group.repo_slug);
+  return `
+    <details class="ai-history-group" data-repo="${escapeHtml(group.repo_slug)}" ${open ? "open" : ""}>
+      <summary>
+        <span class="ai-history-group-name">${escapeHtml(group.repo_full_name)}</span>
+        <span class="ai-history-group-count">${group.total} 条 · 最后修改 ${formatTime(group.last_modified, true)}</span>
+      </summary>
+      ${group.records.map((record) => renderAiHistoryItem(record, false)).join("")}
+    </details>`;
+}
+
+function updateAiHistoryFoot(pagination) {
+  const history = state.aiHistory;
+  const info = document.getElementById("aiHistoryPageInfo");
+  const prev = document.getElementById("aiHistoryPrev");
+  const next = document.getElementById("aiHistoryNext");
+  const summary = document.getElementById("aiHistorySummary");
+  const page = pagination?.page || 1;
+  const totalPages = pagination?.total_pages || 1;
+  const total = pagination?.total ?? 0;
+  if (info) info.textContent = `第 ${page} / ${totalPages} 页`;
+  if (prev) prev.disabled = page <= 1;
+  if (next) next.disabled = page >= totalPages;
+  if (summary) {
+    summary.textContent =
+      history.mode === "grouped"
+        ? `共 ${total} 个仓库分组`
+        : `共 ${total} 条记录`;
+  }
+}
+
+function handleAiHistoryToggle(event) {
+  const group = event.target;
+  if (!group || group.tagName !== "DETAILS") return;
+  const repo = group.dataset.repo;
+  if (!repo) return;
+  if (group.open) state.aiHistory.collapsed.delete(repo);
+  else state.aiHistory.collapsed.add(repo);
+}
+
+/** 打开某条历史记录；若属于其他仓库，先切到该项目再加载。 */
+async function openAiConversation(recordId, repoSlug) {
+  const currentRepo = aiCurrentRepo();
+  if (!currentRepo || currentRepo.toLowerCase() !== String(repoSlug).toLowerCase()) {
+    const summary = state.projects.history.find(
+      (item) => String(item.full_name || "").toLowerCase() === String(repoSlug).toLowerCase(),
+    );
+    if (!summary) {
+      showToast("请先在项目展示中打开该仓库，再查看它的 AI 历史", "error");
+      return;
+    }
+    await openProjectSummary(summary.id);
+  }
+  closeAiHistory();
+  setAiOpen(true);
+  await loadAiHistory(aiCurrentRepo(), recordId);
 }
 
 function normalizeAiMessage(message) {
@@ -540,6 +786,7 @@ async function sendAiMessage() {
     quotes: ai.quotes.map((quote) => quote.text),
     attachments,
   };
+  if (ai.conversationId) payload.conversation_id = ai.conversationId;
   const display = {
     userContent: content,
     quotes: ai.quotes.map((quote) => quote.text),
@@ -601,10 +848,14 @@ async function sendAiPayload(payload, display) {
       signal: controller.signal,
       onEvent: (type, data) => {
         if (type === "start") {
-          if (data.model) {
-            ai.model = data.model;
-            updateAiRepoLabel();
+          if (data.conversation_id) {
+            ai.conversationId = data.conversation_id;
+            // 重试时沿用同一对话，避免重复创建线程
+            if (ai.lastPayload) ai.lastPayload.payload.conversation_id = data.conversation_id;
           }
+          if (data.title) ai.conversationTitle = data.title;
+          if (data.model) ai.model = data.model;
+          updateAiRepoLabel();
         } else if (type === "delta") {
           assistantMessage.content += data.text || "";
           scheduleAiRender();
@@ -1539,6 +1790,28 @@ function bindEvents() {
     input.value = "";
   });
   document.getElementById("aiInput")?.addEventListener("input", autosizeAiInput);
+  document.getElementById("aiHistorySearch")?.addEventListener("input", (event) => {
+    const history = state.aiHistory;
+    history.q = event.target.value.trim();
+    history.page = 1;
+    clearTimeout(aiHistorySearchTimer);
+    aiHistorySearchTimer = window.setTimeout(() => loadAiHistoryList(), 300);
+  });
+  document.getElementById("aiHistoryRepo")?.addEventListener("change", (event) => {
+    state.aiHistory.repo = event.target.value;
+    state.aiHistory.page = 1;
+    loadAiHistoryList();
+  });
+  document.getElementById("aiHistoryPageSize")?.addEventListener("change", (event) => {
+    state.aiHistory.pageSize = Number(event.target.value) || 10;
+    state.aiHistory.page = 1;
+    loadAiHistoryList();
+  });
+  document.getElementById("aiHistoryBody")?.addEventListener("toggle", handleAiHistoryToggle, true);
+  const aiHistoryModal = document.getElementById("aiHistoryModal");
+  aiHistoryModal?.addEventListener("click", (event) => {
+    if (event.target === aiHistoryModal) closeAiHistory();
+  });
   document.getElementById("settingsForm").addEventListener("submit", saveSettings);
   document.getElementById("confirmCancel").addEventListener("click", () => closeConfirm(false));
   document.getElementById("confirmOk").addEventListener("click", () => closeConfirm(true));
@@ -1574,6 +1847,18 @@ function bindEvents() {
       await openProjectSummary(target.dataset.id);
     } else if (action === "open-ai") {
       toggleAiPanel();
+    } else if (action === "open-ai-history") {
+      await openAiHistory();
+    } else if (action === "close-ai-history") {
+      closeAiHistory();
+    } else if (action === "ai-history-mode") {
+      setAiHistoryMode(target.dataset.mode);
+    } else if (action === "ai-history-page") {
+      changeAiHistoryPage(target.dataset.page);
+    } else if (action === "ai-history-record") {
+      await openAiConversation(target.dataset.id, target.dataset.repo);
+    } else if (action === "ai-new-chat") {
+      newAiConversation();
     } else if (action === "ai-quick") {
       applyAiQuickPrompt(target.dataset.prompt);
     } else if (action === "ai-remove-quote") {
@@ -1633,9 +1918,16 @@ function bindEvents() {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && state.ai.open) {
-      setAiOpen(false);
-      return;
+    if (event.key === "Escape") {
+      const historyModal = document.getElementById("aiHistoryModal");
+      if (historyModal && !historyModal.classList.contains("hidden")) {
+        closeAiHistory();
+        return;
+      }
+      if (state.ai.open) {
+        setAiOpen(false);
+        return;
+      }
     }
     if (event.target.id === "aiInput" && event.key === "Enter") {
       if (event.isComposing) return;

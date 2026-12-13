@@ -83,8 +83,24 @@ export const api = {
     request("GET", `/api/v1/repos/summaries?limit=${encodeURIComponent(limit)}`),
   getProjectSummary: (summaryId) =>
     request("GET", `/api/v1/repos/summaries/${encodeURIComponent(summaryId)}`),
-  getAiChatHistory: (repo) =>
-    request("GET", `/api/v1/ai/chat/history?repo=${encodeURIComponent(repo)}`),
+  getAiChatHistory: (repo, conversationId = null) =>
+    request(
+      "GET",
+      `/api/v1/ai/chat/history?repo=${encodeURIComponent(repo)}${
+        conversationId ? `&conversation_id=${encodeURIComponent(conversationId)}` : ""
+      }`,
+    ),
+  listAiConversations: ({ mode = "latest", q = "", repo = "", page = 1, pageSize = 10 } = {}) => {
+    const params = new URLSearchParams({
+      mode,
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    if (q) params.set("q", q);
+    if (repo) params.set("repo", repo);
+    return request("GET", `/api/v1/ai/conversations?${params.toString()}`);
+  },
+  listAiConversationRepos: () => request("GET", "/api/v1/ai/conversations/repos"),
   stopTask: (taskId) =>
     request("POST", `/api/v1/tasks/${encodeURIComponent(taskId)}/stop`, { body: {} }),
   rerunTask: (taskId) =>

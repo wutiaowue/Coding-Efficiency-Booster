@@ -91,6 +91,8 @@ class AppSettings(BaseSettings):
     ai_chat_max_message_chars: int = Field(default=8000, ge=100, le=20000)
     ai_chat_max_attachments: int = Field(default=5, ge=1, le=5)
     ai_chat_max_attachment_chars: int = Field(default=20000, ge=1000, le=60000)
+    # 对话历史记录的「操作人」；本地单用户场景默认本机用户
+    ai_chat_operator: str = "本机用户"
 
     @model_validator(mode="after")
     def checkTimeoutConsistency(self) -> "AppSettings":

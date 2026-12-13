@@ -1387,6 +1387,157 @@ button, summary, [role="button"] { -webkit-tap-highlight-color: transparent; }
   color: var(--ink);
 }
 
+/* ---------------- AI 历史记录管理 ---------------- */
+
+#aiHistoryModal { z-index: 70; }
+.modal-card.ai-history-card {
+  width: min(780px, 94vw);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.ai-history-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.ai-history-head h2 { margin: 0; font-size: 18px; font-weight: 650; }
+.ai-history-sub { margin: 4px 0 0; font-size: 11.5px; color: var(--faint); }
+.ai-history-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.ai-history-toolbar input { flex: 1 1 200px; min-width: 150px; height: 34px; }
+.ai-history-toolbar select { width: auto; min-width: 110px; height: 34px; }
+.ai-history-modes {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+.ai-mode {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 6px 14px;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+.ai-mode.active { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.ai-history-body {
+  flex: 1 1 auto;
+  min-height: 140px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 20px;
+}
+.ai-history-state {
+  margin: auto;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--faint);
+}
+.ai-history-state.error { color: var(--red); }
+.ai-history-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: border-color var(--transition), background var(--transition);
+}
+.ai-history-item:hover { border-color: var(--accent); background: var(--accent-soft); }
+.ai-history-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ai-history-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-history-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+.ai-history-repo { color: var(--accent); }
+.ai-history-group {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+}
+.ai-history-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+  background: var(--surface-2);
+}
+.ai-history-group > summary::-webkit-details-marker { display: none; }
+.ai-history-group > summary::before { content: "▸"; font-size: 10px; color: var(--faint); }
+.ai-history-group[open] > summary::before { content: "▾"; color: var(--accent); }
+.ai-history-group-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-history-group-count { font-family: var(--mono); font-size: 9.5px; color: var(--faint); }
+.ai-history-group .ai-history-item {
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: transparent;
+}
+.ai-history-group .ai-history-item:hover { background: var(--accent-soft); }
+.ai-history-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line-soft);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+.ai-history-pager { display: flex; gap: 8px; }
+
+@media (max-width: 700px) {
+  .modal-card.ai-history-card { width: 100%; max-height: 90vh; }
+  .ai-history-toolbar input { flex-basis: 100%; }
+}
+
 .repo-overview {
   display: flex;
   flex-direction: column;

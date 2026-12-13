@@ -88,6 +88,7 @@ class AiChatStreamRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     repo: str = Field(min_length=3, max_length=200)
+    conversation_id: str | None = Field(default=None, max_length=64)
     content: str = Field(max_length=8000)
     quotes: list[str] = Field(default_factory=list, max_length=10)
     attachments: list[AiAttachmentPayload] = Field(default_factory=list, max_length=5)

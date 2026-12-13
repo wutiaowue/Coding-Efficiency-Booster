@@ -655,6 +655,89 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/ai/conversations:
+    get:
+      tags: [AI]
+      summary: AI 历史记录列表
+      description: |
+        两种展示模式：
+        - latest：所有记录按 updated_at 倒序分页；
+        - grouped：按仓库分组分页（每页为 N 个仓库），组按仓库最近修改倒序，组内记录按 updated_at 倒序。
+        筛选条件在两种模式下一致。
+      operationId: listAiConversations
+      parameters:
+        - name: mode
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [latest, grouped]
+            default: latest
+        - name: q
+          in: query
+          required: false
+          description: 关键词，匹配标题与仓库名
+          schema:
+            type: string
+            maxLength: 100
+        - name: repo
+          in: query
+          required: false
+          description: 按仓库筛选（owner/repo）
+          schema:
+            type: string
+            maxLength: 200
+        - name: page
+          in: query
+          required: false
+          description: 页码；超出总页数时收敛到末页
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          required: false
+          description: 每页条数（grouped 模式下为仓库分组数）
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+      responses:
+        "200":
+          description: 历史记录列表
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AiChatConversationListResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/ai/conversations/repos:
+    get:
+      tags: [AI]
+      summary: 有历史记录的仓库列表
+      description: 供历史记录管理弹窗的仓库筛选下拉使用，按最近修改倒序。
+      operationId: listAiConversationRepos
+      responses:
+        "200":
+          description: 仓库列表
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AiChatRepoListResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
 components:
   securitySchemes: {}
 
@@ -1381,6 +1464,12 @@ components:
       properties:
         repo:
           type: string
+        conversation_id:
+          type: string
+          nullable: true
+        title:
+          type: string
+          nullable: true
         model:
           type: string
           example: deepseek-flash
@@ -1400,6 +1489,116 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/AiChatHistoryData"
+        trace_id:
+          type: string
+
+    AiChatConversation:
+      type: object
+      required:
+        [id, repo_slug, repo_full_name, title, operator, message_count, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          example: conv_0ebc085990c1437181cddbae5910066e
+        repo_slug:
+          type: string
+          example: pallets/flask
+        repo_full_name:
+          type: string
+          example: pallets/flask
+        title:
+          type: string
+          description: 操作内容，取首个问题的前 24 字
+        operator:
+          type: string
+          example: 本机用户
+        message_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+          description: 最后修改时间，按此字段倒序
+
+    AiChatGroup:
+      type: object
+      required: [repo_slug, repo_full_name, total, last_modified, records]
+      properties:
+        repo_slug:
+          type: string
+        repo_full_name:
+          type: string
+        total:
+          type: integer
+        last_modified:
+          type: string
+          format: date-time
+        records:
+          type: array
+          items:
+            $ref: "#/components/schemas/AiChatConversation"
+
+    AiChatPagination:
+      type: object
+      required: [page, page_size, total, total_pages]
+      properties:
+        page:
+          type: integer
+        page_size:
+          type: integer
+        total:
+          type: integer
+        total_pages:
+          type: integer
+
+    AiChatConversationListData:
+      type: object
+      required: [mode, items, groups, pagination]
+      properties:
+        mode:
+          type: string
+          enum: [latest, grouped]
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AiChatConversation"
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/AiChatGroup"
+        pagination:
+          $ref: "#/components/schemas/AiChatPagination"
+
+    AiChatConversationListResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/AiChatConversationListData"
+        trace_id:
+          type: string
+
+    AiChatRepoOption:
+      type: object
+      required: [repo_slug, repo_full_name, total]
+      properties:
+        repo_slug:
+          type: string
+        repo_full_name:
+          type: string
+        total:
+          type: integer
+
+    AiChatRepoListResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/AiChatRepoOption"
         trace_id:
           type: string
 
@@ -1440,6 +1639,10 @@ components:
           type: string
           minLength: 3
           maxLength: 200
+        conversation_id:
+          type: string
+          nullable: true
+          description: 续聊已有对话；缺省时创建新对话
         content:
           type: string
           maxLength: 8000

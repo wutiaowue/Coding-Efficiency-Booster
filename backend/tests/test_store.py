@@ -134,34 +134,202 @@ def test_project_summary_by_slug(tmp_path):
 
 def test_ai_messages_append_order_and_trim(tmp_path):
     store = makeStore(tmp_path)
-    store.appendAiMessage("octocat/hello-world", "octocat/Hello-World", "user", "第一个问题")
-    store.appendAiMessage(
-        "octocat/hello-world",
-        "octocat/Hello-World",
-        "assistant",
-        "第一个回答",
+    conversation = store.createAiConversation(
+        "octocat/hello-world", "octocat/Hello-World", "第一个问题", "本机用户"
     )
+    store.appendAiMessage(conversation["id"], "user", "第一个问题")
+    store.appendAiMessage(conversation["id"], "assistant", "第一个回答")
     store.appendAiMessage(
-        "octocat/hello-world",
-        "octocat/Hello-World",
+        conversation["id"],
         "user",
         "第二个问题",
         quotes=["引用片段"],
         attachments=[{"name": "a.py", "kind": "text", "size": 12, "text": "print(1)"}],
     )
 
-    messages = store.listAiMessages("octocat/hello-world", 10)
+    messages = store.listConversationMessages(conversation["id"], 10)
     assert [item["role"] for item in messages] == ["user", "assistant", "user"]
     assert messages[0]["content"] == "第一个问题"
     assert messages[2]["quotes"] == ["引用片段"]
     assert messages[2]["attachments"][0]["text"] == "print(1)"
+    assert store.getAiConversation(conversation["id"])["message_count"] == 3
 
     # 只保留最近 2 条
-    store.trimAiMessages("octocat/hello-world", 2)
-    trimmed = store.listAiMessages("octocat/hello-world", 10)
+    store.trimConversationMessages(conversation["id"], 2)
+    trimmed = store.listConversationMessages(conversation["id"], 10)
     assert [item["content"] for item in trimmed] == ["第一个回答", "第二个问题"]
 
-    # 不同仓库互不影响
-    store.appendAiMessage("pallets/flask", "pallets/flask", "user", "另一个仓库")
-    assert len(store.listAiMessages("octocat/hello-world", 10)) == 2
-    assert len(store.listAiMessages("pallets/flask", 10)) == 1
+    # 不同对话互不影响
+    other = store.createAiConversation(
+        "pallets/flask", "pallets/flask", "另一个仓库", "本机用户"
+    )
+    store.appendAiMessage(other["id"], "user", "另一个仓库")
+    assert len(store.listConversationMessages(conversation["id"], 10)) == 2
+    assert len(store.listConversationMessages(other["id"], 10)) == 1
+
+
+def _seedConversations(store):
+    first = store.createAiConversation(
+        "octocat/hello-world", "octocat/Hello-World", "问题一", "本机用户"
+    )
+    second = store.createAiConversation(
+        "octocat/hello-world", "octocat/Hello-World", "问题二", "本机用户"
+    )
+    third = store.createAiConversation("pallets/flask", "pallets/flask", "Flask 问题", "本机用户")
+    for item, updatedAt in (
+        (first, "2026-12-13T10:00:00Z"),
+        (second, "2026-12-13T12:00:00Z"),
+        (third, "2026-12-13T11:00:00Z"),
+    ):
+        store._db.execute(
+            "UPDATE ai_conversations SET updated_at = ? WHERE id = ?",
+            (updatedAt, item["id"]),
+        )
+    store._db.commit()
+    return first, second, third
+
+
+def test_list_ai_conversations_latest_order_and_filters(tmp_path):
+    store = makeStore(tmp_path)
+    first, second, third = _seedConversations(store)
+
+    latest = store.listAiConversations(
+        mode="latest", query=None, repoSlug=None, page=1, pageSize=10
+    )
+    assert [item["id"] for item in latest["items"]] == [second["id"], third["id"], first["id"]]
+    assert latest["pagination"] == {
+        "page": 1,
+        "page_size": 10,
+        "total": 3,
+        "total_pages": 1,
+    }
+
+    filtered = store.listAiConversations(
+        mode="latest", query="Flask", repoSlug=None, page=1, pageSize=10
+    )
+    assert [item["id"] for item in filtered["items"]] == [third["id"]]
+
+    byRepo = store.listAiConversations(
+        mode="latest", query=None, repoSlug="octocat/hello-world", page=1, pageSize=10
+    )
+    assert [item["id"] for item in byRepo["items"]] == [second["id"], first["id"]]
+
+    paged = store.listAiConversations(
+        mode="latest", query=None, repoSlug=None, page=2, pageSize=2
+    )
+    assert [item["id"] for item in paged["items"]] == [first["id"]]
+    assert paged["pagination"]["total_pages"] == 2
+
+
+def test_list_ai_conversations_grouped_and_pagination(tmp_path):
+    store = makeStore(tmp_path)
+    first, second, third = _seedConversations(store)
+
+    grouped = store.listAiConversations(
+        mode="grouped", query=None, repoSlug=None, page=1, pageSize=1
+    )
+    assert grouped["pagination"]["total"] == 2
+    assert len(grouped["groups"]) == 1
+    group = grouped["groups"][0]
+    assert group["repo_full_name"] == "octocat/Hello-World"
+    assert group["total"] == 2
+    assert [record["id"] for record in group["records"]] == [second["id"], first["id"]]
+
+    # 越界页码自动收敛到最后一页
+    last = store.listAiConversations(
+        mode="grouped", query=None, repoSlug=None, page=99, pageSize=1
+    )
+    assert last["pagination"]["page"] == 2
+    assert last["groups"][0]["repo_full_name"] == "pallets/flask"
+    assert [record["id"] for record in last["groups"][0]["records"]] == [third["id"]]
+
+    repos = store.listAiConversationRepos()
+    assert [item["repo_full_name"] for item in repos] == ["octocat/Hello-World", "pallets/flask"]
+
+
+def test_list_ai_conversations_empty_and_clamped_pages(tmp_path):
+    store = makeStore(tmp_path)
+
+    latest = store.listAiConversations(
+        mode="latest", query=None, repoSlug=None, page=5, pageSize=10
+    )
+    assert latest["items"] == []
+    assert latest["pagination"] == {
+        "page": 1,
+        "page_size": 10,
+        "total": 0,
+        "total_pages": 1,
+    }
+
+    grouped = store.listAiConversations(
+        mode="grouped", query="不存在", repoSlug=None, page=3, pageSize=10
+    )
+    assert grouped["groups"] == []
+    assert grouped["pagination"]["total"] == 0
+
+
+def test_list_ai_conversations_1000_records_under_200ms(tmp_path):
+    import time
+
+    store = makeStore(tmp_path)
+    rows = []
+    for index in range(1200):
+        repo = f"owner{index % 20}/repo{index % 40}"
+        stamp = f"2026-12-13T{index // 3600 % 24:02d}:{index // 60 % 60:02d}:{index % 60:02d}Z"
+        rows.append(
+            (
+                f"conv_{index}",
+                repo.lower(),
+                repo,
+                f"问题 {index}",
+                "本机用户",
+                index % 5,
+                stamp,
+                stamp,
+            )
+        )
+    store._db.executemany(
+        "INSERT INTO ai_conversations (id, repo_slug, repo_full_name, title, operator,"
+        " message_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        rows,
+    )
+    store._db.commit()
+
+    started = time.perf_counter()
+    latest = store.listAiConversations(
+        mode="latest", query=None, repoSlug=None, page=2, pageSize=50
+    )
+    grouped = store.listAiConversations(
+        mode="grouped", query=None, repoSlug=None, page=1, pageSize=10
+    )
+    elapsed = time.perf_counter() - started
+
+    assert len(latest["items"]) == 50
+    assert latest["pagination"]["total"] == 1200
+    assert len(grouped["groups"]) == 10
+    assert grouped["pagination"]["total"] == 40
+    assert elapsed < 0.2
+
+
+def test_legacy_ai_messages_migrated_to_default_conversation(tmp_path):
+    store = makeStore(tmp_path)
+    for messageId, role, content, stamp in (
+        ("aim_legacy_1", "user", "旧问题", "2026-12-12T10:00:00Z"),
+        ("aim_legacy_2", "assistant", "旧回答", "2026-12-12T10:00:01Z"),
+    ):
+        store._db.execute(
+            "INSERT INTO ai_messages (id, repo_slug, repo_full_name, role, content,"
+            " quotes_json, attachments_json, status, error, created_at)"
+            " VALUES (?, ?, ?, ?, ?, '[]', '[]', 'done', NULL, ?)",
+            (messageId, "octocat/hello-world", "octocat/Hello-World", role, content, stamp),
+        )
+    store._db.commit()
+
+    # 重新打开数据库触发迁移
+    migrated = makeStore(tmp_path)
+    conversation = migrated.getLatestAiConversation("octocat/hello-world")
+    assert conversation is not None
+    assert conversation["title"] == "旧问题"
+    assert conversation["message_count"] == 2
+    messages = migrated.listConversationMessages(conversation["id"], 10)
+    assert [item["content"] for item in messages] == ["旧问题", "旧回答"]

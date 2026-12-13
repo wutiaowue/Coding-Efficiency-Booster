@@ -19,8 +19,12 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.api.common import envelope, getRuntime
-from app.core.errors import ApiError, badRequest
-from app.models.api import AiChatHistoryResponse
+from app.core.errors import ApiError, badRequest, notFound
+from app.models.api import (
+    AiChatConversationListResponse,
+    AiChatHistoryResponse,
+    AiChatRepoListResponse,
+)
 from app.models.api_requests import AiChatStreamRequest, AiAttachmentPayload
 from app.services.ai_chat import AiChatError
 from app.services.repo_overview import parseRepoInput
@@ -183,19 +187,65 @@ def _contextMessages(
     return result
 
 
+@router.get("/ai/conversations", response_model=AiChatConversationListResponse)
+async def listAiConversations(
+    request: Request,
+    mode: str = Query("latest", pattern="^(latest|grouped)$", description="latest 按最后修改倒序；grouped 按仓库分组"),
+    q: str | None = Query(None, max_length=100, description="关键词（匹配标题与仓库名）"),
+    repo: str | None = Query(None, max_length=200, description="按仓库筛选"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
+) -> dict:
+    runtime = getRuntime(request)
+    repoSlug = None
+    if repo:
+        repoSlug = _normalizeRepo(repo).lower()
+    result = await asyncio.to_thread(
+        runtime.store.listAiConversations,
+        mode=mode,
+        query=q,
+        repoSlug=repoSlug,
+        page=page,
+        pageSize=page_size,
+    )
+    return envelope(result)
+
+
+@router.get("/ai/conversations/repos", response_model=AiChatRepoListResponse)
+async def listAiConversationRepos(request: Request) -> dict:
+    runtime = getRuntime(request)
+    items = await asyncio.to_thread(runtime.store.listAiConversationRepos)
+    return envelope(items)
+
+
 @router.get("/ai/chat/history", response_model=AiChatHistoryResponse)
 async def getAiChatHistory(
     request: Request,
     repo: str = Query(..., min_length=3, max_length=200, description="owner/repo 或仓库地址"),
+    conversation_id: str | None = Query(default=None, max_length=64, description="指定对话；缺省取该仓库最近一条"),
 ) -> dict:
     runtime = getRuntime(request)
     fullName = _normalizeRepo(repo)
     slug = fullName.lower()
-    messages = await asyncio.to_thread(
-        runtime.store.listAiMessages, slug, runtime.settings.ai_chat_history_limit
-    )
+    if conversation_id:
+        conversation = await asyncio.to_thread(
+            runtime.store.getAiConversation, conversation_id
+        )
+        if conversation is None or conversation["repo_slug"] != slug:
+            raise notFound("ai_conversation", conversation_id)
+    else:
+        conversation = await asyncio.to_thread(runtime.store.getLatestAiConversation, slug)
+    messages: list[dict[str, Any]] = []
+    if conversation is not None:
+        messages = await asyncio.to_thread(
+            runtime.store.listConversationMessages,
+            conversation["id"],
+            runtime.settings.ai_chat_history_limit,
+        )
     data = {
         "repo": fullName,
+        "conversation_id": conversation["id"] if conversation else None,
+        "title": conversation["title"] if conversation else None,
         "model": runtime.aiChat.model,
         "provider": runtime.aiChat.provider,
         "configured": runtime.aiChat.configured,
@@ -224,10 +274,26 @@ async def streamAiChat(payload: AiChatStreamRequest, request: Request) -> Stream
     if sum(len(str(item.get("text") or "")) for item in attachments) > MAX_ATTACHMENT_TOTAL_CHARS:
         raise badRequest("附件文本总长度超出上限，请减少文件或缩短内容")
 
+    if payload.conversation_id:
+        conversation = await asyncio.to_thread(
+            runtime.store.getAiConversation, payload.conversation_id
+        )
+        if conversation is None or conversation["repo_slug"] != slug:
+            raise notFound("ai_conversation", payload.conversation_id)
+    else:
+        # 新对话：以首个问题前 24 字作为标题，操作人取配置
+        conversation = await asyncio.to_thread(
+            runtime.store.createAiConversation,
+            slug,
+            fullName,
+            payload.content,
+            settings.ai_chat_operator,
+        )
+    conversationId = conversation["id"]
+
     userMessage = await asyncio.to_thread(
         runtime.store.appendAiMessage,
-        slug,
-        fullName,
+        conversationId,
         "user",
         payload.content,
         quotes=payload.quotes,
@@ -235,7 +301,9 @@ async def streamAiChat(payload: AiChatStreamRequest, request: Request) -> Stream
     )
     overview = await asyncio.to_thread(runtime.store.getProjectSummaryBySlug, slug)
     history = await asyncio.to_thread(
-        runtime.store.listAiMessages, slug, settings.ai_chat_context_messages
+        runtime.store.listConversationMessages,
+        conversationId,
+        settings.ai_chat_context_messages,
     )
     context = _contextMessages(
         history,
@@ -249,6 +317,8 @@ async def streamAiChat(payload: AiChatStreamRequest, request: Request) -> Stream
             "start",
             {
                 "message_id": userMessage["id"],
+                "conversation_id": conversationId,
+                "title": conversation["title"],
                 "model": runtime.aiChat.model,
                 "at": userMessage["created_at"],
             },
@@ -260,15 +330,16 @@ async def streamAiChat(payload: AiChatStreamRequest, request: Request) -> Stream
         except AiChatError as exc:
             await asyncio.to_thread(
                 runtime.store.appendAiMessage,
-                slug,
-                fullName,
+                conversationId,
                 "assistant",
                 "".join(chunks).strip(),
                 status="error",
                 error=exc.message,
             )
             await asyncio.to_thread(
-                runtime.store.trimAiMessages, slug, settings.ai_chat_history_limit
+                runtime.store.trimConversationMessages,
+                conversationId,
+                settings.ai_chat_history_limit,
             )
             yield _sse("error", {"code": exc.code, "message": exc.message})
             return
@@ -277,33 +348,36 @@ async def streamAiChat(payload: AiChatStreamRequest, request: Request) -> Stream
             message = "模型未返回内容，请重试"
             await asyncio.to_thread(
                 runtime.store.appendAiMessage,
-                slug,
-                fullName,
+                conversationId,
                 "assistant",
                 "",
                 status="error",
                 error=message,
             )
             await asyncio.to_thread(
-                runtime.store.trimAiMessages, slug, settings.ai_chat_history_limit
+                runtime.store.trimConversationMessages,
+                conversationId,
+                settings.ai_chat_history_limit,
             )
             yield _sse("error", {"code": "AI_CHAT_EMPTY", "message": message})
             return
         saved = await asyncio.to_thread(
             runtime.store.appendAiMessage,
-            slug,
-            fullName,
+            conversationId,
             "assistant",
             content,
             status="done",
         )
         await asyncio.to_thread(
-            runtime.store.trimAiMessages, slug, settings.ai_chat_history_limit
+            runtime.store.trimConversationMessages,
+            conversationId,
+            settings.ai_chat_history_limit,
         )
         yield _sse(
             "done",
             {
                 "message_id": saved["id"],
+                "conversation_id": conversationId,
                 "content": content,
                 "created_at": saved["created_at"],
             },

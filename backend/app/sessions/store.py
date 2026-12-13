@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import math
 import sqlite3
 import threading
 from pathlib import Path
@@ -17,6 +18,14 @@ from app.sessions.models import DraftRecord, SessionRecord, TaskRecord
 
 LIMITS_META_KEY = "editable_limits"
 INTERRUPTED_REASON = "服务重启导致任务中断，请重新运行"
+
+
+def _conversationTitle(content: str) -> str:
+    """用首个问题生成对话标题：跳过引用块，合并空行，截取前 24 字。"""
+    lines = [line.strip() for line in str(content or "").splitlines()]
+    meaningful = [line for line in lines if line and not line.startswith(">")]
+    text = " ".join(meaningful).strip() or str(content or "").strip()
+    return text[:24]
 
 
 def encodeCursor(offset: int) -> str:
@@ -69,6 +78,7 @@ class SqliteStore:
         self._maxLogsPerTask = maxLogsPerTask
         self._maxEventsPerTask = maxEventsPerTask
         self._lock = threading.Lock()
+        self._migrateAiConversations()
 
     # ---------- 内部工具 ----------
 
@@ -646,10 +656,55 @@ class SqliteStore:
 
     # ---------- AI 对话历史 ----------
 
+    # ---------- AI 对话线程 ----------
+
+    def createAiConversation(
+        self, repoSlug: str, repoFullName: str, title: str, operator: str
+    ) -> dict[str, Any]:
+        conversationId = newId("conv")
+        now = utcNowIso()
+        safeTitle = _conversationTitle(title) or "新对话"
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO ai_conversations (id, repo_slug, repo_full_name, title, operator,"
+                " message_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?)",
+                (
+                    conversationId,
+                    repoSlug.lower(),
+                    repoFullName,
+                    safeTitle,
+                    operator,
+                    now,
+                    now,
+                ),
+            )
+            self._commit()
+        return {
+            "id": conversationId,
+            "repo_slug": repoSlug.lower(),
+            "repo_full_name": repoFullName,
+            "title": safeTitle,
+            "operator": operator,
+            "message_count": 0,
+            "created_at": now,
+            "updated_at": now,
+        }
+
+    def getAiConversation(self, conversationId: str) -> dict[str, Any] | None:
+        row = self._row("SELECT * FROM ai_conversations WHERE id = ?", (conversationId,))
+        return self._toAiConversation(row) if row is not None else None
+
+    def getLatestAiConversation(self, repoSlug: str) -> dict[str, Any] | None:
+        row = self._row(
+            "SELECT * FROM ai_conversations WHERE repo_slug = ?"
+            " ORDER BY updated_at DESC, rowid DESC LIMIT 1",
+            (repoSlug.lower(),),
+        )
+        return self._toAiConversation(row) if row is not None else None
+
     def appendAiMessage(
         self,
-        repoSlug: str,
-        repoFullName: str,
+        conversationId: str,
         role: str,
         content: str,
         *,
@@ -658,18 +713,22 @@ class SqliteStore:
         status: str = "done",
         error: str | None = None,
     ) -> dict[str, Any]:
-        """写入一条 AI 对话消息；附件中的正文与图片 data URL 一并落库供后续上下文使用。"""
+        """向指定对话写入一条消息，并同步刷新对话的最后修改时间与消息数。"""
+        conversation = self.getAiConversation(conversationId)
+        if conversation is None:
+            raise notFound("ai_conversation", conversationId)
         messageId = newId("aim")
         now = utcNowIso()
         with self._lock:
             self._db.execute(
-                "INSERT INTO ai_messages (id, repo_slug, repo_full_name, role, content,"
-                " quotes_json, attachments_json, status, error, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO ai_messages (id, conversation_id, repo_slug, repo_full_name, role,"
+                " content, quotes_json, attachments_json, status, error, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     messageId,
-                    repoSlug.lower(),
-                    repoFullName,
+                    conversationId,
+                    conversation["repo_slug"],
+                    conversation["repo_full_name"],
                     role,
                     content,
                     _dump(quotes or []) or "[]",
@@ -678,6 +737,11 @@ class SqliteStore:
                     error,
                     now,
                 ),
+            )
+            self._db.execute(
+                "UPDATE ai_conversations SET message_count = message_count + 1, updated_at = ?"
+                " WHERE id = ?",
+                (now, conversationId),
             )
             self._commit()
         return {
@@ -691,26 +755,211 @@ class SqliteStore:
             "created_at": now,
         }
 
-    def listAiMessages(self, repoSlug: str, limit: int) -> list[dict[str, Any]]:
-        """按时间正序返回某仓库最近的对话消息（含完整附件信息，供上下文重建）。"""
+    def listConversationMessages(self, conversationId: str, limit: int) -> list[dict[str, Any]]:
+        """按时间正序返回某对话最近的消息（含完整附件信息，供上下文重建）。"""
         rows = self._rows(
-            "SELECT * FROM (SELECT rowid AS _rowid, * FROM ai_messages WHERE repo_slug = ?"
-            " ORDER BY created_at DESC, _rowid DESC LIMIT ?)"
+            "SELECT * FROM (SELECT rowid AS _rowid, * FROM ai_messages"
+            " WHERE conversation_id = ? ORDER BY created_at DESC, _rowid DESC LIMIT ?)"
             " ORDER BY created_at ASC, _rowid ASC",
-            (repoSlug.lower(), limit),
+            (conversationId, limit),
         )
         return [self._toAiMessage(row) for row in rows]
 
-    def trimAiMessages(self, repoSlug: str, keep: int) -> None:
-        """只保留某仓库最近 keep 条对话消息，避免历史无限增长。"""
+    def trimConversationMessages(self, conversationId: str, keep: int) -> None:
+        """只保留某对话最近 keep 条消息，避免单条历史无限增长。"""
         with self._lock:
             self._db.execute(
-                "DELETE FROM ai_messages WHERE repo_slug = ? AND id NOT IN ("
-                " SELECT id FROM ai_messages WHERE repo_slug = ?"
+                "DELETE FROM ai_messages WHERE conversation_id = ? AND id NOT IN ("
+                " SELECT id FROM ai_messages WHERE conversation_id = ?"
                 " ORDER BY created_at DESC, rowid DESC LIMIT ?)",
-                (repoSlug.lower(), repoSlug.lower(), keep),
+                (conversationId, conversationId, keep),
             )
             self._commit()
+
+    def listAiConversations(
+        self,
+        *,
+        mode: str,
+        query: str | None,
+        repoSlug: str | None,
+        page: int,
+        pageSize: int,
+    ) -> dict[str, Any]:
+        """两种展示模式：latest 按最后修改时间倒序；grouped 按仓库分组、组内倒序。"""
+        conditions: list[str] = []
+        params: list[Any] = []
+        if query:
+            needle = f"%{query.strip()}%"
+            conditions.append("(title LIKE ? OR repo_full_name LIKE ?)")
+            params.extend([needle, needle])
+        if repoSlug:
+            conditions.append("repo_slug = ?")
+            params.append(repoSlug.lower())
+        where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+        pageSize = max(1, min(pageSize, 100))
+        page = max(1, page)
+
+        if mode == "grouped":
+            totalRow = self._row(
+                f"SELECT COUNT(DISTINCT repo_slug) AS total FROM ai_conversations{where}",
+                tuple(params),
+            )
+            total = int(totalRow["total"]) if totalRow is not None else 0
+            totalPages = max(1, math.ceil(total / pageSize)) if total else 1
+            page = min(page, totalPages)
+            groupRows = self._rows(
+                f"SELECT repo_slug, repo_full_name, COUNT(*) AS total,"
+                f" MAX(updated_at) AS last_modified FROM ai_conversations{where}"
+                f" GROUP BY repo_slug ORDER BY last_modified DESC, repo_slug ASC"
+                f" LIMIT ? OFFSET ?",
+                (*params, pageSize, (page - 1) * pageSize),
+            )
+            recordWhere = f"{where} AND repo_slug = ?" if where else " WHERE repo_slug = ?"
+            groups: list[dict[str, Any]] = []
+            for row in groupRows:
+                recordRows = self._rows(
+                    f"SELECT * FROM ai_conversations{recordWhere}"
+                    f" ORDER BY updated_at DESC, rowid DESC",
+                    (*params, row["repo_slug"]),
+                )
+                groups.append(
+                    {
+                        "repo_slug": row["repo_slug"],
+                        "repo_full_name": row["repo_full_name"],
+                        "total": int(row["total"]),
+                        "last_modified": row["last_modified"],
+                        "records": [self._toAiConversation(item) for item in recordRows],
+                    }
+                )
+            return {
+                "mode": "grouped",
+                "items": [],
+                "groups": groups,
+                "pagination": {
+                    "page": page,
+                    "page_size": pageSize,
+                    "total": total,
+                    "total_pages": totalPages,
+                },
+            }
+
+        totalRow = self._row(
+            f"SELECT COUNT(*) AS total FROM ai_conversations{where}", tuple(params)
+        )
+        total = int(totalRow["total"]) if totalRow is not None else 0
+        totalPages = max(1, math.ceil(total / pageSize)) if total else 1
+        page = min(page, totalPages)
+        rows = self._rows(
+            f"SELECT * FROM ai_conversations{where}"
+            f" ORDER BY updated_at DESC, rowid DESC LIMIT ? OFFSET ?",
+            (*params, pageSize, (page - 1) * pageSize),
+        )
+        return {
+            "mode": "latest",
+            "items": [self._toAiConversation(row) for row in rows],
+            "groups": [],
+            "pagination": {
+                "page": page,
+                "page_size": pageSize,
+                "total": total,
+                "total_pages": totalPages,
+            },
+        }
+
+    def listAiConversationRepos(self) -> list[dict[str, Any]]:
+        """返回存在对话历史的仓库列表，供筛选下拉使用。"""
+        rows = self._rows(
+            "SELECT repo_slug, repo_full_name, COUNT(*) AS total,"
+            " MAX(updated_at) AS last_modified FROM ai_conversations"
+            " GROUP BY repo_slug ORDER BY last_modified DESC, repo_slug ASC"
+        )
+        return [
+            {
+                "repo_slug": row["repo_slug"],
+                "repo_full_name": row["repo_full_name"],
+                "total": int(row["total"]),
+            }
+            for row in rows
+        ]
+
+    def _migrateAiConversations(self) -> None:
+        """把旧版按仓库平铺的 AI 消息归入每个仓库的默认对话。"""
+        with self._lock:
+            rows = self._rows(
+                "SELECT DISTINCT repo_slug, repo_full_name FROM ai_messages"
+                " WHERE conversation_id IS NULL"
+            )
+            for row in rows:
+                stats = self._row(
+                    "SELECT COUNT(*) AS total, MIN(created_at) AS firstAt,"
+                    " MAX(created_at) AS lastAt FROM ai_messages"
+                    " WHERE repo_slug = ? AND conversation_id IS NULL",
+                    (row["repo_slug"],),
+                )
+                first = self._row(
+                    "SELECT content FROM ai_messages WHERE repo_slug = ?"
+                    " AND conversation_id IS NULL ORDER BY created_at ASC, rowid ASC LIMIT 1",
+                    (row["repo_slug"],),
+                )
+                firstContent = (first["content"] or "").strip() if first is not None else ""
+                title = _conversationTitle(firstContent) or "默认对话"
+                conversationId = newId("conv")
+                createdAt = stats["firstAt"] if stats and stats["firstAt"] else utcNowIso()
+                updatedAt = stats["lastAt"] if stats and stats["lastAt"] else createdAt
+                self._db.execute(
+                    "INSERT INTO ai_conversations (id, repo_slug, repo_full_name, title, operator,"
+                    " message_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        conversationId,
+                        row["repo_slug"],
+                        row["repo_full_name"],
+                        title,
+                        "本机用户",
+                        int(stats["total"]) if stats else 0,
+                        createdAt,
+                        updatedAt,
+                    ),
+                )
+                self._db.execute(
+                    "UPDATE ai_messages SET conversation_id = ?"
+                    " WHERE repo_slug = ? AND conversation_id IS NULL",
+                    (conversationId, row["repo_slug"]),
+                )
+            if rows:
+                self._commit()
+            # 旧版本可能把引用块写进了标题（以 ">" 开头），按首条用户消息重新生成
+            staleTitles = self._rows(
+                "SELECT id FROM ai_conversations WHERE title LIKE '>%'"
+            )
+            for item in staleTitles:
+                firstMessage = self._row(
+                    "SELECT content FROM ai_messages WHERE conversation_id = ?"
+                    " AND role = 'user' ORDER BY created_at ASC, rowid ASC LIMIT 1",
+                    (item["id"],),
+                )
+                if firstMessage is None:
+                    continue
+                cleaned = _conversationTitle(firstMessage["content"])
+                if cleaned:
+                    self._db.execute(
+                        "UPDATE ai_conversations SET title = ? WHERE id = ?",
+                        (cleaned, item["id"]),
+                    )
+            if staleTitles:
+                self._commit()
+
+    @staticmethod
+    def _toAiConversation(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "repo_slug": row["repo_slug"],
+            "repo_full_name": row["repo_full_name"],
+            "title": row["title"],
+            "operator": row["operator"],
+            "message_count": int(row["message_count"]),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
 
     @staticmethod
     def _toAiMessage(row: sqlite3.Row) -> dict[str, Any]:

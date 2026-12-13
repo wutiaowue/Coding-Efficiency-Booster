@@ -108,6 +108,23 @@ CREATE TABLE IF NOT EXISTS ai_messages (
 
 CREATE INDEX IF NOT EXISTS idx_ai_messages_repo
     ON ai_messages (repo_slug, created_at);
+
+CREATE TABLE IF NOT EXISTS ai_conversations (
+    id TEXT PRIMARY KEY,
+    repo_slug TEXT NOT NULL,
+    repo_full_name TEXT NOT NULL,
+    title TEXT NOT NULL,
+    operator TEXT NOT NULL,
+    message_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_conversations_updated
+    ON ai_conversations (updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_ai_conversations_repo
+    ON ai_conversations (repo_slug, updated_at DESC);
 """
 
 
@@ -120,6 +137,14 @@ def _ensureColumns(connection: sqlite3.Connection) -> None:
     if "linked_items_json" not in taskColumns:
         connection.execute(
             "ALTER TABLE tasks ADD COLUMN linked_items_json TEXT NOT NULL DEFAULT '[]'"
+        )
+        connection.commit()
+    messageColumns = {row[1] for row in connection.execute("PRAGMA table_info(ai_messages)")}
+    if "conversation_id" not in messageColumns:
+        connection.execute("ALTER TABLE ai_messages ADD COLUMN conversation_id TEXT")
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ai_messages_conversation"
+            " ON ai_messages (conversation_id, created_at)"
         )
         connection.commit()
 

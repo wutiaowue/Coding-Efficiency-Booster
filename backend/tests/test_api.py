@@ -1,3 +1,6 @@
+import json
+
+
 def test_health_returns_trace_id(client):
     response = client.get("/api/v1/health")
     assert response.status_code == 200
@@ -302,6 +305,8 @@ def test_ai_chat_stream_and_history(client, keyFactory):
     history = client.get("/api/v1/ai/chat/history?repo=octocat/Hello-World")
     assert history.status_code == 200
     data = history.json()["data"]
+    assert data["conversation_id"]
+    assert data["title"] == "这个项目是做什么的？"
     assert data["model"] == "deepseek-flash"
     assert data["configured"] is True
     assert [message["role"] for message in data["messages"]] == ["user", "assistant"]
@@ -357,6 +362,139 @@ def test_ai_chat_stream_error_persists_error_message(client, keyFactory):
     assert history["messages"][-1]["role"] == "assistant"
     assert history["messages"][-1]["status"] == "error"
     assert history["messages"][-1]["error"] == "AI 模型调用失败"
+
+
+def test_ai_conversation_list_modes_and_filters(client):
+    runtime = client.app.state.runtime
+    store = runtime.store
+    first = store.createAiConversation(
+        "octocat/hello-world", "octocat/Hello-World", "问题 A", "本机用户"
+    )
+    second = store.createAiConversation(
+        "octocat/hello-world", "octocat/Hello-World", "问题 B", "本机用户"
+    )
+    third = store.createAiConversation(
+        "pallets/flask", "pallets/flask", "Flask 问题", "本机用户"
+    )
+    for item, stamp in (
+        (first, "2026-12-13T10:00:00Z"),
+        (second, "2026-12-13T12:00:00Z"),
+        (third, "2026-12-13T11:00:00Z"),
+    ):
+        store._db.execute(
+            "UPDATE ai_conversations SET updated_at = ? WHERE id = ?",
+            (stamp, item["id"]),
+        )
+    store._db.commit()
+
+    latest = client.get("/api/v1/ai/conversations?mode=latest&page=1&page_size=10")
+    assert latest.status_code == 200
+    latestData = latest.json()["data"]
+    assert [item["id"] for item in latestData["items"]] == [
+        second["id"],
+        third["id"],
+        first["id"],
+    ]
+    assert latestData["groups"] == []
+    assert latestData["pagination"]["total"] == 3
+
+    grouped = client.get("/api/v1/ai/conversations?mode=grouped&page=1&page_size=10")
+    assert grouped.status_code == 200
+    groupedData = grouped.json()["data"]
+    assert [group["repo_full_name"] for group in groupedData["groups"]] == [
+        "octocat/Hello-World",
+        "pallets/flask",
+    ]
+    assert [record["id"] for record in groupedData["groups"][0]["records"]] == [
+        second["id"],
+        first["id"],
+    ]
+    assert groupedData["pagination"]["total"] == 2
+
+    filtered = client.get("/api/v1/ai/conversations?mode=latest&q=Flask")
+    assert [item["id"] for item in filtered.json()["data"]["items"]] == [third["id"]]
+
+    repoFiltered = client.get("/api/v1/ai/conversations?mode=latest&repo=pallets/flask")
+    assert [item["id"] for item in repoFiltered.json()["data"]["items"]] == [third["id"]]
+
+    repos = client.get("/api/v1/ai/conversations/repos")
+    assert repos.status_code == 200
+    assert [item["repo_full_name"] for item in repos.json()["data"]] == [
+        "octocat/Hello-World",
+        "pallets/flask",
+    ]
+
+    assert client.get("/api/v1/ai/conversations?mode=unknown").status_code == 422
+    assert client.get("/api/v1/ai/conversations?page_size=101").status_code == 422
+
+
+def test_ai_history_by_conversation_id(client):
+    runtime = client.app.state.runtime
+    store = runtime.store
+    target = store.createAiConversation(
+        "octocat/hello-world", "octocat/Hello-World", "指定对话", "本机用户"
+    )
+    store.appendAiMessage(target["id"], "user", "指定问题")
+    latest = store.createAiConversation(
+        "octocat/hello-world", "octocat/Hello-World", "更新对话", "本机用户"
+    )
+
+    default = client.get("/api/v1/ai/chat/history?repo=octocat/Hello-World")
+    assert default.status_code == 200
+    assert default.json()["data"]["conversation_id"] == latest["id"]
+
+    explicit = client.get(
+        f"/api/v1/ai/chat/history?repo=octocat/Hello-World&conversation_id={target['id']}"
+    )
+    assert explicit.status_code == 200
+    explicitData = explicit.json()["data"]
+    assert explicitData["title"] == "指定对话"
+    assert [message["content"] for message in explicitData["messages"]] == ["指定问题"]
+
+    mismatch = client.get(
+        f"/api/v1/ai/chat/history?repo=pallets/flask&conversation_id={target['id']}"
+    )
+    assert mismatch.status_code == 404
+
+
+def test_ai_stream_continues_existing_conversation(client, keyFactory):
+    runtime = client.app.state.runtime
+    runtime.aiChat = FakeAiChat(["继续回答"])
+    first = client.post(
+        "/api/v1/ai/chat/stream",
+        json={"repo": "octocat/Hello-World", "content": "第一问"},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert first.status_code == 200
+    conversationId = None
+    for line in first.text.splitlines():
+        if line.startswith("data:") and '"conversation_id"' in line:
+            conversationId = json.loads(line[5:].strip())["conversation_id"]
+            break
+    assert conversationId
+
+    runtime.aiChat = FakeAiChat(["第二段回答"])
+    second = client.post(
+        "/api/v1/ai/chat/stream",
+        json={
+            "repo": "octocat/Hello-World",
+            "conversation_id": conversationId,
+            "content": "第二问",
+        },
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert second.status_code == 200
+    assert f'"conversation_id": "{conversationId}"' in second.text
+
+    history = client.get(
+        f"/api/v1/ai/chat/history?repo=octocat/Hello-World&conversation_id={conversationId}"
+    ).json()["data"]
+    assert [message["content"] for message in history["messages"]] == [
+        "第一问",
+        "继续回答",
+        "第二问",
+        "第二段回答",
+    ]
 
 
 def test_ai_chat_unconfigured_returns_503(client, keyFactory):

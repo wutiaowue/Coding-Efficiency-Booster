@@ -105,6 +105,7 @@ class SqliteStore:
             title=row["title"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            pinned=bool(row["pinned"]),
             draft=DraftRecord(
                 repo_url=draft.get("repo_url", ""),
                 requirement=draft.get("requirement", ""),
@@ -247,6 +248,7 @@ class SqliteStore:
             "title": session.title,
             "created_at": session.created_at,
             "updated_at": session.updated_at,
+            "pinned": session.pinned,
             "task_count": len(tasks),
             "last_task_status": tasks[0]["status"] if tasks else None,
             "running_task_id": running,
@@ -277,7 +279,7 @@ class SqliteStore:
         offset = decodeCursor(cursor)
         rows = self._rows(
             f"""
-            SELECT s.id, s.title, s.created_at, s.updated_at,
+            SELECT s.id, s.title, s.created_at, s.updated_at, s.pinned,
                    (SELECT COUNT(*) FROM session_tasks st WHERE st.session_id = s.id) AS task_count,
                    (SELECT t.status FROM session_tasks st JOIN tasks t ON t.id = st.task_id
                      WHERE st.session_id = s.id ORDER BY st.position DESC LIMIT 1) AS last_task_status,
@@ -285,7 +287,7 @@ class SqliteStore:
                      WHERE st.session_id = s.id AND t.status = 'running' LIMIT 1) AS running_task_id
               FROM sessions s
             {where}
-             ORDER BY s.updated_at DESC, s.created_at DESC
+             ORDER BY s.pinned DESC, s.updated_at DESC, s.created_at DESC
              LIMIT ? OFFSET ?
             """,
             (*params, limit + 1, offset),
@@ -298,6 +300,7 @@ class SqliteStore:
                 "title": row["title"],
                 "created_at": row["created_at"],
                 "updated_at": row["updated_at"],
+                "pinned": bool(row["pinned"]),
                 "task_count": row["task_count"],
                 "last_task_status": row["last_task_status"],
                 "running_task_id": row["running_task_id"],
@@ -343,6 +346,17 @@ class SqliteStore:
             )
             self._commit()
             return draft
+
+    def setSessionPinned(self, sessionId: str, pinned: bool) -> None:
+        """置顶/取消置顶会话；只改 pinned 字段，不触碰 updated_at，取消后回到原有时间排序位置。"""
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE sessions SET pinned = ? WHERE id = ?",
+                (1 if pinned else 0, sessionId),
+            )
+            self._commit()
+            if cursor.rowcount == 0:
+                raise notFound("session", sessionId)
 
     async def addTask(self, sessionId: str, task: TaskRecord) -> None:
         with self._lock:
@@ -618,11 +632,33 @@ class SqliteStore:
         }
 
     def listProjectSummaries(self, limit: int) -> list[dict[str, Any]]:
-        """按最近更新时间倒序返回历史总结列表（不含完整总结正文）。"""
+        """置顶优先、其余按最近更新时间倒序返回历史总结列表（不含完整总结正文）。"""
         rows = self._rows(
-            "SELECT * FROM project_summaries ORDER BY updated_at DESC LIMIT ?", (limit,)
+            "SELECT * FROM project_summaries ORDER BY pinned DESC, updated_at DESC LIMIT ?",
+            (limit,),
         )
         return [self._toProjectSummaryItem(row) for row in rows]
+
+    def setProjectSummaryPinned(self, summaryId: str, pinned: bool) -> None:
+        """置顶/取消置顶历史总结；不修改 updated_at，取消后回到原时间位置。"""
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE project_summaries SET pinned = ? WHERE id = ?",
+                (1 if pinned else 0, summaryId),
+            )
+            self._commit()
+            if cursor.rowcount == 0:
+                raise notFound("project_summary", summaryId)
+
+    def deleteProjectSummary(self, summaryId: str) -> None:
+        """删除一条历史总结记录。"""
+        with self._lock:
+            cursor = self._db.execute(
+                "DELETE FROM project_summaries WHERE id = ?", (summaryId,)
+            )
+            self._commit()
+            if cursor.rowcount == 0:
+                raise notFound("project_summary", summaryId)
 
     def getProjectSummary(self, summaryId: str) -> dict[str, Any] | None:
         """读取一条历史总结的完整 payload（与仓库概况接口结构一致）。"""
@@ -643,6 +679,7 @@ class SqliteStore:
             "stars": int(row["stars"]),
             "summary_source": row["summary_source"],
             "tagline": payload.get("description") or None,
+            "pinned": bool(row["pinned"]),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }

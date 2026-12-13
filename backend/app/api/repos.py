@@ -1,4 +1,4 @@
-"""公开仓库概况接口：只读，读接口不要求 Idempotency-Key。
+"""公开仓库概况接口：只读为主；置顶与删除历史总结属于写接口。
 
 每次生成总结后按仓库 upsert 一条历史记录，供「项目展示」页回看。
 """
@@ -7,15 +7,17 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 
 from app.api.common import envelope, getRuntime
 from app.core.errors import notFound
 from app.models.api import (
     ProjectSummaryDetailResponse,
     ProjectSummaryListResponse,
+    ProjectSummaryPinResponse,
     RepoOverviewResponse,
 )
+from app.models.api_requests import PinUpdate
 
 router = APIRouter(prefix="/api/v1", tags=["Repos"])
 
@@ -51,3 +53,22 @@ async def getProjectSummary(request: Request, summaryId: str) -> dict:
     if data is None:
         raise notFound("project_summary", summaryId)
     return envelope(data)
+
+
+@router.patch("/repos/summaries/{summaryId}", response_model=ProjectSummaryPinResponse)
+async def updateProjectSummary(
+    request: Request, summaryId: str, payload: PinUpdate
+) -> dict:
+    """置顶/取消置顶历史总结；只影响列表排序，不改变记录更新时间。"""
+    runtime = getRuntime(request)
+    await asyncio.to_thread(
+        runtime.store.setProjectSummaryPinned, summaryId, payload.pinned
+    )
+    return envelope({"id": summaryId, "pinned": payload.pinned})
+
+
+@router.delete("/repos/summaries/{summaryId}", status_code=204)
+async def deleteProjectSummary(request: Request, summaryId: str) -> Response:
+    runtime = getRuntime(request)
+    await asyncio.to_thread(runtime.store.deleteProjectSummary, summaryId)
+    return Response(status_code=204)

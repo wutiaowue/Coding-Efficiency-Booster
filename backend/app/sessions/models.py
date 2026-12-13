@@ -45,6 +45,7 @@ class SessionRecord:
     title: str
     created_at: str
     updated_at: str
+    pinned: bool = False
     draft: DraftRecord = field(default_factory=DraftRecord)
     task_ids: list[str] = field(default_factory=list)
 
@@ -57,6 +58,7 @@ class SessionRecord:
             "title": self.title,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+            "pinned": self.pinned,
             "task_count": len(sessionTasks),
             "last_task_status": lastTask.status if lastTask else None,
             "running_task_id": running.id if running else None,

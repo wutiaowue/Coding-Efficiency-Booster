@@ -24,6 +24,14 @@ class DraftUpdate(BaseModel):
     requirement: str = Field(default="", max_length=2000)
 
 
+class PinUpdate(BaseModel):
+    """置顶开关：会话列表与项目总结历史共用。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pinned: bool
+
+
 class CreateTaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

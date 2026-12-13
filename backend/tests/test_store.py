@@ -346,6 +346,90 @@ def test_ai_messages_concurrent_read_write(tmp_path):
     assert len(store.listConversationMessages(conversation["id"], 200)) == 65
 
 
+def makeTaskAt(sessionId: str, requirement: str, createdAt: str) -> TaskRecord:
+    """固定 created_at，保证会话置顶前后的排序断言稳定。"""
+    task = makeTask(sessionId, requirement)
+    task.created_at = createdAt
+    return task
+
+
+async def test_session_pin_ordering_and_persistence(tmp_path):
+    store = makeStore(tmp_path)
+    first = await store.createSession()
+    await store.addTask(first.id, makeTaskAt(first.id, "会话一", "2026-12-14T00:00:01Z"))
+    second = await store.createSession()
+    await store.addTask(second.id, makeTaskAt(second.id, "会话二", "2026-12-14T00:00:02Z"))
+    third = await store.createSession()
+    await store.addTask(third.id, makeTaskAt(third.id, "会话三", "2026-12-14T00:00:03Z"))
+
+    items, _ = store.listSessions(None, 10, None)
+    assert [item["id"] for item in items] == [third.id, second.id, first.id]
+    assert not any(item["pinned"] for item in items)
+
+    store.setSessionPinned(second.id, True)
+    items, _ = store.listSessions(None, 10, None)
+    assert [item["id"] for item in items] == [second.id, third.id, first.id]
+    assert items[0]["pinned"] is True
+    assert store.getSessionDetail(second.id)["pinned"] is True
+
+    # 重新打开数据库（模拟刷新/重启）：置顶状态保持
+    reopened = makeStore(tmp_path)
+    items, _ = reopened.listSessions(None, 10, None)
+    assert [item["id"] for item in items] == [second.id, third.id, first.id]
+
+    # 取消置顶后回到原有时间排序位置
+    reopened.setSessionPinned(second.id, False)
+    items, _ = reopened.listSessions(None, 10, None)
+    assert [item["id"] for item in items] == [third.id, second.id, first.id]
+
+    with pytest.raises(ApiError) as excInfo:
+        reopened.setSessionPinned("sess_missing", True)
+    assert excInfo.value.code == "NOT_FOUND"
+
+
+def test_project_summary_pin_and_delete(tmp_path, monkeypatch):
+    store = makeStore(tmp_path)
+    stamps = iter(
+        ["2026-12-14T00:00:01Z", "2026-12-14T00:00:02Z", "2026-12-14T00:00:03Z"]
+    )
+    monkeypatch.setattr("app.sessions.store.utcNowIso", lambda: next(stamps))
+    first = store.saveProjectSummary(makeOverview("owner/a"))
+    second = store.saveProjectSummary(makeOverview("owner/b"))
+    third = store.saveProjectSummary(makeOverview("owner/c"))
+
+    items = store.listProjectSummaries(10)
+    assert [item["id"] for item in items] == [third["id"], second["id"], first["id"]]
+    assert not any(item["pinned"] for item in items)
+
+    store.setProjectSummaryPinned(first["id"], True)
+    items = store.listProjectSummaries(10)
+    assert [item["id"] for item in items] == [first["id"], third["id"], second["id"]]
+    assert items[0]["pinned"] is True
+
+    # 重新打开数据库：置顶状态保持
+    reopened = makeStore(tmp_path)
+    items = reopened.listProjectSummaries(10)
+    assert [item["id"] for item in items] == [first["id"], third["id"], second["id"]]
+
+    # 取消置顶后回到原时间位置
+    reopened.setProjectSummaryPinned(first["id"], False)
+    items = reopened.listProjectSummaries(10)
+    assert [item["id"] for item in items] == [third["id"], second["id"], first["id"]]
+
+    # 删除记录：列表与详情同时消失，重复删除报 404
+    reopened.deleteProjectSummary(second["id"])
+    assert [item["id"] for item in reopened.listProjectSummaries(10)] == [
+        third["id"],
+        first["id"],
+    ]
+    assert reopened.getProjectSummary(second["id"]) is None
+    with pytest.raises(ApiError) as excInfo:
+        reopened.deleteProjectSummary(second["id"])
+    assert excInfo.value.code == "NOT_FOUND"
+    with pytest.raises(ApiError):
+        reopened.setProjectSummaryPinned("psum_missing", True)
+
+
 def test_legacy_ai_messages_migrated_to_default_conversation(tmp_path):
     store = makeStore(tmp_path)
     for messageId, role, content, stamp in (

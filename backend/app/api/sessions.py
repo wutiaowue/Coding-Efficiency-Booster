@@ -11,7 +11,7 @@ from app.models.api import (
     SessionDetailResponse,
     SessionListResponse,
 )
-from app.models.api_requests import CreateTaskRequest, DraftUpdate
+from app.models.api_requests import CreateTaskRequest, DraftUpdate, PinUpdate
 
 router = APIRouter(prefix="/api/v1", tags=["Sessions"])
 
@@ -38,6 +38,14 @@ async def createSession(request: Request) -> dict:
 @router.get("/sessions/{session_id}", response_model=SessionDetailResponse)
 async def getSession(session_id: str, request: Request) -> dict:
     runtime = getRuntime(request)
+    return envelope(runtime.store.getSessionDetail(session_id))
+
+
+@router.patch("/sessions/{session_id}", response_model=SessionDetailResponse)
+async def updateSession(session_id: str, payload: PinUpdate, request: Request) -> dict:
+    """置顶/取消置顶会话；只影响列表排序，不改变会话更新时间。"""
+    runtime = getRuntime(request)
+    runtime.store.setSessionPinned(session_id, payload.pinned)
     return envelope(runtime.store.getSessionDetail(session_id))
 
 

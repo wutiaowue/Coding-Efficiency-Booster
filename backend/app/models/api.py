@@ -96,6 +96,7 @@ class SessionSummary(BaseModel):
     title: str
     created_at: str
     updated_at: str
+    pinned: bool = False
     task_count: int
     last_task_status: str | None = None
     running_task_id: str | None = None
@@ -326,12 +327,23 @@ class ProjectSummaryItem(BaseModel):
     stars: int = 0
     summary_source: str | None = None
     tagline: str | None = None
+    pinned: bool = False
     created_at: str
     updated_at: str
 
 
 class ProjectSummaryListResponse(BaseModel):
     data: list[ProjectSummaryItem]
+    trace_id: str
+
+
+class ProjectSummaryPinData(BaseModel):
+    id: str
+    pinned: bool
+
+
+class ProjectSummaryPinResponse(BaseModel):
+    data: ProjectSummaryPinData
     trace_id: str
 
 

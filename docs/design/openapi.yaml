@@ -183,6 +183,42 @@ paths:
           $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
+    patch:
+      tags: [Sessions]
+      summary: 置顶/取消置顶会话
+      description: |
+        仅修改 pinned 标记，不改变会话的 updated_at；会话列表按 pinned 优先、
+        再按 updated_at 倒序返回，因此取消置顶后会话回到原有时间位置。
+      operationId: updateSessionPin
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PinUpdate"
+      responses:
+        "200":
+          description: 更新后的会话详情
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionDetailResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          $ref: "#/components/responses/InternalError"
     delete:
       tags: [Sessions]
       summary: 删除会话
@@ -521,8 +557,8 @@ paths:
       tags: [Repos]
       summary: 历史项目总结列表
       description: |
-        返回已生成的项目总结历史，按最近生成时间倒序；同一仓库只保留最新一条。
-        仅返回列表展示字段，不含完整总结正文；无记录时返回空数组。
+        返回已生成的项目总结历史，置顶记录优先，其余按最近生成时间倒序；
+        同一仓库只保留最新一条。仅返回列表展示字段，不含完整总结正文；无记录时返回空数组。
       operationId: listProjectSummaries
       parameters:
         - name: limit
@@ -575,6 +611,72 @@ paths:
                 $ref: "#/components/schemas/ProjectSummaryDetailResponse"
         "404":
           $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    patch:
+      tags: [Repos]
+      summary: 置顶/取消置顶历史总结
+      description: 仅修改 pinned 标记，不改变 updated_at；取消置顶后回到原时间位置。
+      operationId: updateProjectSummaryPin
+      parameters:
+        - name: summaryId
+          in: path
+          required: true
+          description: 历史总结 ID（psum_ 前缀）
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PinUpdate"
+      responses:
+        "200":
+          description: 更新后的置顶状态
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectSummaryPinResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [Repos]
+      summary: 删除历史总结
+      description: 删除一条历史总结记录；删除后详情接口返回 404，同一仓库后续重新生成会新建记录。
+      operationId: deleteProjectSummary
+      parameters:
+        - name: summaryId
+          in: path
+          required: true
+          description: 历史总结 ID（psum_ 前缀）
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 删除成功，无响应体
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -1063,7 +1165,7 @@ components:
 
     SessionSummary:
       type: object
-      required: [id, title, created_at, updated_at, task_count, last_task_status, running_task_id]
+      required: [id, title, created_at, updated_at, pinned, task_count, last_task_status, running_task_id]
       properties:
         id:
           type: string
@@ -1075,6 +1177,9 @@ components:
         updated_at:
           type: string
           format: date-time
+        pinned:
+          type: boolean
+          description: 是否置顶；置顶会话排在列表最前，取消后回到原有时间排序位置
         task_count:
           type: integer
           minimum: 0
@@ -1368,6 +1473,9 @@ components:
           type: string
           nullable: true
           description: 总结的一句话定位
+        pinned:
+          type: boolean
+          description: 是否置顶；置顶记录排在列表最前，取消后回到原有时间排序位置
         created_at:
           type: string
           format: date-time
@@ -1386,6 +1494,30 @@ components:
             $ref: "#/components/schemas/ProjectSummaryItem"
         trace_id:
           type: string
+
+    ProjectSummaryPinResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          type: object
+          required: [id, pinned]
+          properties:
+            id:
+              type: string
+            pinned:
+              type: boolean
+        trace_id:
+          type: string
+
+    PinUpdate:
+      type: object
+      additionalProperties: false
+      required: [pinned]
+      properties:
+        pinned:
+          type: boolean
+          description: true 置顶，false 取消置顶
 
     ProjectSummaryDetailResponse:
       type: object

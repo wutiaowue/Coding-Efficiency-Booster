@@ -315,6 +315,14 @@ body.sidebar-resizing * {
   background: var(--surface);
   border-left-color: var(--accent);
 }
+.session-item.pinned {
+  border-left-color: var(--accent-strong);
+  background: color-mix(in srgb, var(--accent-soft) 60%, transparent);
+}
+.session-item.pinned:hover,
+.session-item.pinned:focus-within {
+  background: color-mix(in srgb, var(--accent-soft) 90%, var(--surface-2));
+}
 
 .session-item .title {
   font-size: 12.5px;
@@ -322,7 +330,8 @@ body.sidebar-resizing * {
   /* 允许完整换行展示并支持划词，避免截断内容无法选中 */
   white-space: normal;
   overflow-wrap: anywhere;
-  padding-right: 24px;
+  /* 右侧预留置顶与删除两个图标的位置 */
+  padding-right: 52px;
 }
 .session-item .meta {
   margin-top: 3px;
@@ -333,10 +342,22 @@ body.sidebar-resizing * {
   color: var(--faint);
 }
 
-.session-delete {
+/* 置顶标记：会话与历史总结记录共用 */
+.pin-flag {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 9.5px;
+  line-height: 1.6;
+}
+
+.session-delete,
+.session-pin,
+.project-history-delete,
+.project-history-pin {
   position: absolute;
   top: 9px;
-  right: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--faint);
@@ -346,17 +367,49 @@ body.sidebar-resizing * {
   height: 22px;
   display: grid;
   place-items: center;
+  padding: 0;
   opacity: 0;
   transition: opacity var(--transition), color var(--transition), background var(--transition), border-color var(--transition);
 }
+.session-delete,
+.project-history-delete { right: 8px; }
+.session-pin,
+.project-history-pin { right: 32px; }
+
 .session-item:hover .session-delete,
 .session-item:focus-within .session-delete,
-.session-delete:focus { opacity: 1; }
-@media (hover: none) { .session-delete { opacity: 1; } }
-.session-delete:hover {
+.session-delete:focus,
+.session-item:hover .session-pin,
+.session-item:focus-within .session-pin,
+.session-pin:focus,
+.project-history-item:hover .project-history-delete,
+.project-history-item:focus-within .project-history-delete,
+.project-history-delete:focus,
+.project-history-item:hover .project-history-pin,
+.project-history-item:focus-within .project-history-pin,
+.project-history-pin:focus { opacity: 1; }
+/* 已置顶的图标常驻显示，并高亮当前状态 */
+.session-pin.on,
+.project-history-pin.on { opacity: 1; color: var(--accent); }
+@media (hover: none) {
+  .session-delete,
+  .session-pin,
+  .project-history-delete,
+  .project-history-pin { opacity: 1; }
+}
+.session-delete:hover,
+.project-history-delete:hover {
   color: var(--red);
   background: var(--red-soft);
   border-color: color-mix(in srgb, var(--red) 35%, var(--line));
+}
+.session-pin:hover,
+.project-history-pin:hover,
+.session-pin.on:hover,
+.project-history-pin.on:hover {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
 }
 
 /* 超出 6 条的历史记录收进可展开区域，用 grid-template-rows 实现平滑高度过渡
@@ -1064,23 +1117,34 @@ body.sidebar-resizing * {
   overflow-y: auto;
 }
 .project-history-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  position: relative;
   width: 100%;
-  padding: 10px 11px;
   border: 1px solid transparent;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
   transition: background var(--transition), border-color var(--transition);
 }
 .project-history-item:hover { background: var(--surface-2); }
 .project-history-item.active {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+.project-history-item.pinned {
+  border-left: 2px solid var(--accent-strong);
+}
+.project-history-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 58px 10px 11px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 .project-history-name {
   font-family: var(--mono);

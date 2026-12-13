@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     title TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    draft_json TEXT NOT NULL
+    draft_json TEXT NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS session_tasks (
@@ -87,7 +88,8 @@ CREATE TABLE IF NOT EXISTS project_summaries (
     summary_source TEXT,
     payload_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_project_summaries_updated
@@ -145,6 +147,21 @@ def _ensureColumns(connection: sqlite3.Connection) -> None:
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_ai_messages_conversation"
             " ON ai_messages (conversation_id, created_at)"
+        )
+        connection.commit()
+    # 置顶字段：会话列表与项目总结历史都支持置顶
+    sessionColumns = {row[1] for row in connection.execute("PRAGMA table_info(sessions)")}
+    if "pinned" not in sessionColumns:
+        connection.execute(
+            "ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"
+        )
+        connection.commit()
+    summaryColumns = {
+        row[1] for row in connection.execute("PRAGMA table_info(project_summaries)")
+    }
+    if "pinned" not in summaryColumns:
+        connection.execute(
+            "ALTER TABLE project_summaries ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"
         )
         connection.commit()
 

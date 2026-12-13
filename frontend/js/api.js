@@ -62,6 +62,10 @@ export const api = {
     request("GET", `/api/v1/sessions?limit=100${query ? `&q=${encodeURIComponent(query)}` : ""}`),
   createSession: () => request("POST", "/api/v1/sessions", { body: {} }),
   getSession: (sessionId) => request("GET", `/api/v1/sessions/${encodeURIComponent(sessionId)}`),
+  setSessionPinned: (sessionId, pinned) =>
+    request("PATCH", `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
+      body: { pinned },
+    }),
   deleteSession: (sessionId, cancelRunning) =>
     request(
       "DELETE",
@@ -83,6 +87,12 @@ export const api = {
     request("GET", `/api/v1/repos/summaries?limit=${encodeURIComponent(limit)}`),
   getProjectSummary: (summaryId) =>
     request("GET", `/api/v1/repos/summaries/${encodeURIComponent(summaryId)}`),
+  setProjectSummaryPinned: (summaryId, pinned) =>
+    request("PATCH", `/api/v1/repos/summaries/${encodeURIComponent(summaryId)}`, {
+      body: { pinned },
+    }),
+  deleteProjectSummary: (summaryId) =>
+    request("DELETE", `/api/v1/repos/summaries/${encodeURIComponent(summaryId)}`),
   getAiChatHistory: (repo, conversationId = null) =>
     request(
       "GET",

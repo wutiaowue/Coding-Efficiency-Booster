@@ -92,15 +92,28 @@ export function renderEnvChips(system) {
 
 const SESSION_COLLAPSE_LIMIT = 6;
 
+/** 置顶图钉图标：会话列表与历史总结记录共用 */
+const PIN_ICON =
+  '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M8 1.4a2.6 2.6 0 0 1 2.6 2.6v3.1l1.9 2.2v1.1H9.1l-.3 4.6H7.2l-.3-4.6H3.5V9.3l1.9-2.2V4A2.6 2.6 0 0 1 8 1.4z" fill="currentColor"/></svg>';
+
 function renderSessionItem(session, currentSessionId) {
-  const active = session.id === currentSessionId ? "active" : "";
+  const classes = [
+    "session-item",
+    session.id === currentSessionId ? "active" : "",
+    session.pinned ? "pinned" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const pinned = Boolean(session.pinned);
+  const pinTitle = pinned ? "取消置顶" : "置顶会话";
   const status = session.last_task_status
     ? `<span class="status ${session.last_task_status}" style="padding:1px 7px;font-size:10px;">${statusLabel(session.last_task_status)}</span>`
     : '<span class="meta">空白会话</span>';
   return `
-    <div class="session-item ${active}" data-action="select-session" data-id="${escapeHtml(session.id)}" tabindex="0">
+    <div class="${classes}" data-action="select-session" data-id="${escapeHtml(session.id)}" tabindex="0">
       <div class="title" title="${escapeHtml(session.title)}">${escapeHtml(session.title)}</div>
-      <div class="meta"><span>${session.task_count} 个任务</span>${status}</div>
+      <div class="meta">${pinned ? '<span class="pin-flag">置顶</span>' : ""}<span>${session.task_count} 个任务</span>${status}</div>
+      <button class="session-pin ${pinned ? "on" : ""}" type="button" data-action="toggle-session-pin" data-id="${escapeHtml(session.id)}" title="${pinTitle}" aria-label="${pinTitle}" aria-pressed="${pinned ? "true" : "false"}">${PIN_ICON}</button>
       <button class="session-delete" type="button" data-action="delete-session" data-id="${escapeHtml(session.id)}" title="删除会话" aria-label="删除会话">×</button>
     </div>`;
 }
@@ -477,24 +490,42 @@ const PROJECT_HISTORY_COLLAPSE_LIMIT = 6;
 
 function renderProjectHistoryItem(item, activeId) {
   const active = item.id === activeId;
+  const pinned = Boolean(item.pinned);
+  const classes = [
+    "project-history-item",
+    active ? "active" : "",
+    pinned ? "pinned" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const pinTitle = pinned ? "取消置顶" : "置顶历史总结";
   const degraded =
     item.summary_source && item.summary_source !== "llm"
       ? '<span class="warn">总结不可用</span>'
       : "";
   return `
-    <button class="project-history-item ${active ? "active" : ""}" type="button"
-      data-action="open-project-history" data-id="${escapeHtml(item.id)}"
-      aria-pressed="${active ? "true" : "false"}"
-      title="${escapeHtml(item.repo_url || item.full_name)}">
-      <span class="project-history-name">${escapeHtml(item.full_name)}</span>
-      ${item.tagline ? `<span class="project-history-tagline">${escapeHtml(item.tagline)}</span>` : ""}
-      <span class="project-history-meta">
-        <span>${escapeHtml(item.language || "未知语言")}</span>
-        <span>★ ${formatCount(item.stars)}</span>
-        <span>${formatTime(item.updated_at, true)}</span>
-        ${degraded}
-      </span>
-    </button>`;
+    <div class="${classes}">
+      <button class="project-history-main" type="button"
+        data-action="open-project-history" data-id="${escapeHtml(item.id)}"
+        aria-pressed="${active ? "true" : "false"}"
+        title="${escapeHtml(item.repo_url || item.full_name)}">
+        <span class="project-history-name">${escapeHtml(item.full_name)}</span>
+        ${item.tagline ? `<span class="project-history-tagline">${escapeHtml(item.tagline)}</span>` : ""}
+        <span class="project-history-meta">
+          ${pinned ? '<span class="pin-flag">置顶</span>' : ""}
+          <span>${escapeHtml(item.language || "未知语言")}</span>
+          <span>★ ${formatCount(item.stars)}</span>
+          <span>${formatTime(item.updated_at, true)}</span>
+          ${degraded}
+        </span>
+      </button>
+      <button class="project-history-pin ${pinned ? "on" : ""}" type="button"
+        data-action="toggle-project-pin" data-id="${escapeHtml(item.id)}"
+        title="${pinTitle}" aria-label="${pinTitle}" aria-pressed="${pinned ? "true" : "false"}">${PIN_ICON}</button>
+      <button class="project-history-delete" type="button"
+        data-action="delete-project-history" data-id="${escapeHtml(item.id)}"
+        title="删除历史记录" aria-label="删除历史记录">×</button>
+    </div>`;
 }
 
 /**

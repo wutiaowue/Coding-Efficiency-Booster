@@ -1,4 +1,4 @@
-import { api, ApiError, streamAiChat } from "./api.js?v=20261213-21";
+import { api, ApiError, streamAiChat } from "./api.js?v=20261213-24";
 import { initTheme } from "./theme.js?v=20261213-21";
 import { TaskStreamManager } from "./stream.js?v=20261213-21";
 import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-21";
@@ -21,7 +21,7 @@ import {
   renderProjectHistory,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-23";
+} from "./render.js?v=20261213-24";
 
 const state = {
   sessions: [],
@@ -531,6 +531,58 @@ async function openProjectSummary(summaryId) {
     });
     refreshAiContext();
     showToast(error.message || "历史总结读取失败", "error");
+  }
+}
+
+/** 历史总结排序：置顶优先，其余按最近生成时间倒序 */
+function sortProjectHistory() {
+  state.projects.history.sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+    return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+  });
+}
+
+/** 置顶/取消置顶历史总结，列表即时重排并给出反馈 */
+async function toggleProjectPin(summaryId) {
+  const item = state.projects.history.find((entry) => entry.id === summaryId);
+  if (!item) return;
+  const nextPinned = !item.pinned;
+  try {
+    await api.setProjectSummaryPinned(summaryId, nextPinned);
+    item.pinned = nextPinned;
+    sortProjectHistory();
+    renderProjectHistoryArea();
+    showToast(nextPinned ? "已置顶历史总结" : "已取消置顶", "ok");
+  } catch (error) {
+    showToast(error.message || "置顶操作失败", "error");
+  }
+}
+
+/** 删除历史总结：二次确认后同步后端并刷新列表 */
+async function deleteProjectHistory(summaryId) {
+  const item = state.projects.history.find((entry) => entry.id === summaryId);
+  if (!item) return;
+  const confirmed = await showConfirm(
+    "删除历史总结",
+    `将删除「${item.full_name}」的历史总结记录，删除后不可恢复。`,
+  );
+  if (!confirmed) return;
+  try {
+    await api.deleteProjectSummary(summaryId);
+    state.projects.history = state.projects.history.filter(
+      (entry) => entry.id !== summaryId,
+    );
+    if (state.projects.activeId === summaryId) {
+      state.projects.activeId = null;
+      state.projects.data = null;
+      state.projects.repoUrl = "";
+      projectCard?.update({ status: "idle", data: null, error: "", refreshing: false });
+      refreshAiContext();
+    }
+    renderProjectHistoryArea();
+    showToast("已删除历史总结", "ok");
+  } catch (error) {
+    showToast(error.message || "删除历史总结失败", "error");
   }
 }
 
@@ -1901,6 +1953,35 @@ async function deleteSession(sessionId) {
   }
 }
 
+/** 会话排序：置顶优先，其余按最近任务时间倒序，与后端 ORDER BY 一致 */
+function sortSessionList() {
+  state.sessions.sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+    const byUpdated = String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+    if (byUpdated !== 0) return byUpdated;
+    return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+  });
+}
+
+/** 置顶/取消置顶会话，列表即时重排并给出反馈 */
+async function toggleSessionPin(sessionId) {
+  const session = state.sessions.find((item) => item.id === sessionId);
+  if (!session) return;
+  const nextPinned = !session.pinned;
+  try {
+    await api.setSessionPinned(sessionId, nextPinned);
+    session.pinned = nextPinned;
+    if (state.session && state.session.id === sessionId) {
+      state.session.pinned = nextPinned;
+    }
+    sortSessionList();
+    renderSidebar();
+    showToast(nextPinned ? "已置顶会话" : "已取消置顶", "ok");
+  } catch (error) {
+    showToast(error.message || "置顶操作失败", "error");
+  }
+}
+
 async function openSettings() {
   try {
     const payload = await api.getSettings();
@@ -2058,6 +2139,9 @@ function bindEvents() {
     } else if (action === "delete-session") {
       event.stopPropagation();
       await deleteSession(target.dataset.id);
+    } else if (action === "toggle-session-pin") {
+      event.stopPropagation();
+      await toggleSessionPin(target.dataset.id);
     } else if (action === "toggle-session-list") {
       event.stopPropagation();
       toggleSessionList(target);
@@ -2084,6 +2168,12 @@ function bindEvents() {
     } else if (action === "toggle-project-history") {
       event.stopPropagation();
       toggleProjectHistory(target);
+    } else if (action === "toggle-project-pin") {
+      event.stopPropagation();
+      await toggleProjectPin(target.dataset.id);
+    } else if (action === "delete-project-history") {
+      event.stopPropagation();
+      await deleteProjectHistory(target.dataset.id);
     } else if (action === "open-ai") {
       toggleAiPanel();
     } else if (action === "open-ai-history") {

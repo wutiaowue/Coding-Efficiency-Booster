@@ -64,12 +64,23 @@ test("展开态：显示收起按钮并解除折叠区隐藏", () => {
 
 test("当前回看的记录标记为 active", () => {
   const html = renderProjectHistory(makeItems(8), "sum_3");
-  assert.ok(
-    html.includes(
-      'class="project-history-item active" type="button"',
-    ),
-  );
+  assert.ok(html.includes('<div class="project-history-item active">'));
+  assert.ok(html.includes('<button class="project-history-main"'));
   assert.ok(html.includes('aria-pressed="true"'));
+});
+
+test("每条记录都有置顶与删除入口，置顶态有明确标记", () => {
+  const items = makeItems(2);
+  items[0].pinned = true;
+  const html = renderProjectHistory(items, "sum_1");
+  assert.equal((html.match(/data-action="toggle-project-pin"/g) || []).length, 2);
+  assert.equal((html.match(/data-action="delete-project-history"/g) || []).length, 2);
+  assert.ok(html.includes('<div class="project-history-item active pinned">'));
+  assert.ok(html.includes("取消置顶"));
+  assert.ok(html.includes("置顶历史总结"));
+  assert.ok(html.includes('<span class="pin-flag">置顶</span>'));
+  assert.equal((html.match(/class="project-history-pin on"/g) || []).length, 1);
+  assert.ok(html.includes("删除历史记录"));
 });
 
 test("加载、异常与空态不受折叠影响", () => {

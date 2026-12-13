@@ -543,3 +543,90 @@ def test_sessions_limit_validation(client):
         response = client.get(f"/api/v1/sessions?limit={badLimit}")
         assert response.status_code == 422
         assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+def test_session_pin_api(client, keyFactory):
+    first = client.post(
+        "/api/v1/sessions", json={}, headers={"Idempotency-Key": keyFactory()}
+    ).json()["data"]["id"]
+    second = client.post(
+        "/api/v1/sessions", json={}, headers={"Idempotency-Key": keyFactory()}
+    ).json()["data"]["id"]
+
+    pinned = client.patch(
+        f"/api/v1/sessions/{first}",
+        json={"pinned": True},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert pinned.status_code == 200
+    assert pinned.json()["data"]["pinned"] is True
+    assert pinned.json()["data"]["id"] == first
+
+    listing = client.get("/api/v1/sessions?limit=100").json()["data"]
+    assert listing[0]["id"] == first
+    assert listing[0]["pinned"] is True
+    assert listing[1]["pinned"] is False
+
+    unpinned = client.patch(
+        f"/api/v1/sessions/{first}",
+        json={"pinned": False},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert unpinned.status_code == 200
+    assert unpinned.json()["data"]["pinned"] is False
+    assert all(item["pinned"] is False for item in client.get("/api/v1/sessions").json()["data"])
+
+    missing = client.patch(
+        "/api/v1/sessions/sess_missing",
+        json={"pinned": True},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "NOT_FOUND"
+
+    invalid = client.patch(
+        f"/api/v1/sessions/{second}",
+        json={},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert invalid.status_code == 422
+    assert invalid.json()["code"] == "VALIDATION_ERROR"
+
+
+def test_project_summary_pin_and_delete_api(client, keyFactory):
+    runtime = client.app.state.runtime
+    record = runtime.store.saveProjectSummary(dict(AI_OVERVIEW))
+
+    pinned = client.patch(
+        f"/api/v1/repos/summaries/{record['id']}",
+        json={"pinned": True},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert pinned.status_code == 200
+    assert pinned.json()["data"] == {"id": record["id"], "pinned": True}
+
+    listing = client.get("/api/v1/repos/summaries?limit=10").json()["data"]
+    assert listing[0]["id"] == record["id"]
+    assert listing[0]["pinned"] is True
+
+    deleted = client.delete(
+        f"/api/v1/repos/summaries/{record['id']}",
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert deleted.status_code == 204
+    assert client.get("/api/v1/repos/summaries?limit=10").json()["data"] == []
+    assert client.get(f"/api/v1/repos/summaries/{record['id']}").status_code == 404
+
+    again = client.delete(
+        f"/api/v1/repos/summaries/{record['id']}",
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert again.status_code == 404
+    assert again.json()["code"] == "NOT_FOUND"
+
+    missingPin = client.patch(
+        "/api/v1/repos/summaries/psum_missing",
+        json={"pinned": True},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert missingPin.status_code == 404

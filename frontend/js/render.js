@@ -1,3 +1,7 @@
+import { escapeHtml, formatTime } from "./utils/format.js?v=20261213-3";
+
+export { escapeHtml, formatTime };
+
 const STAGE_LABELS = {
   cloning: "克隆",
   planning: "解析",
@@ -24,28 +28,9 @@ const STAGE_STATUS_LABELS = {
 };
 const STAGES = ["cloning", "planning", "context", "coding", "verifying", "reviewing", "done"];
 
-export function escapeHtml(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
 function short(text, max) {
   const value = String(text ?? "");
   return value.length > max ? `${value.slice(0, max)}…` : value;
-}
-
-export function formatTime(iso, withDate = false) {
-  if (!iso) return "—";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "—";
-  const options = withDate
-    ? { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }
-    : { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false };
-  return date.toLocaleString("zh-CN", options);
 }
 
 export function formatDuration(ms) {
@@ -56,104 +41,6 @@ export function formatDuration(ms) {
 
 export function statusLabel(status) {
   return STATUS_LABELS[status] || status;
-}
-
-export function formatCount(value) {
-  if (value === null || value === undefined || Number.isNaN(Number(value))) return "—";
-  return Number(value).toLocaleString("zh-CN");
-}
-
-export function formatRepoTime(iso) {
-  if (!iso) return "—";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
-
-/** 仓库概况卡片；overview 结构为 { status: idle|loading|ready|error, data, error }。 */
-export function renderRepoOverview(overview, options = {}) {
-  const compact = Boolean(options.compact);
-  const className = `repo-overview${compact ? " compact" : ""}`;
-  const status = overview?.status || "loading";
-  if (!overview?.data) {
-    if (status === "error") {
-      return `
-        <div class="${className} state error">
-          <span class="repo-error-title">仓库概况读取失败</span>
-          <span class="repo-error-msg">${escapeHtml(overview?.error || "请稍后重试")}</span>
-        </div>`;
-    }
-    return `<div class="${className} state"><span class="repo-spinner" aria-hidden="true"></span>正在读取仓库概况…</div>`;
-  }
-
-  const data = overview.data;
-  const branches = data.branches || {};
-  const branchText =
-    branches.count === null || branches.count === undefined
-      ? "—"
-      : `${branches.approximate ? "≥" : ""}${formatCount(branches.count)}`;
-  const licenseText = data.license?.spdx_id || data.license?.name || "未标注";
-  const descSourceTag =
-    data.description_source === "llm"
-      ? '<span class="repo-tag">AI 中文简介</span>'
-      : data.description_source === "metadata"
-        ? '<span class="repo-tag warn">元数据摘要</span>'
-        : "";
-  const tags = [
-    data.language ? `<span class="repo-tag">${escapeHtml(data.language)}</span>` : "",
-    `<span class="repo-tag">${escapeHtml(licenseText)}</span>`,
-    data.archived ? `<span class="repo-tag warn">已归档</span>` : "",
-    descSourceTag,
-  ]
-    .filter(Boolean)
-    .join("");
-  const stats = [
-    ["星标", formatCount(data.stars)],
-    ["分支", branchText],
-    ["Fork", formatCount(data.forks)],
-    ["开放 Issue", formatCount(data.open_issues)],
-  ]
-    .map(
-      ([label, value]) =>
-        `<div class="repo-stat"><span class="num">${value}</span><span class="label">${label}</span></div>`,
-    )
-    .join("");
-  const notes = [
-    data.description_note
-      ? `<div class="repo-error-inline">${escapeHtml(data.description_note)}</div>`
-      : "",
-    branches.note ? `<div class="repo-error-inline">${escapeHtml(branches.note)}</div>` : "",
-    overview.error ? `<div class="repo-error-inline">最近一次刷新失败：${escapeHtml(overview.error)}</div>` : "",
-  ]
-    .filter(Boolean)
-    .join("");
-
-  return `
-    <div class="${className}">
-      <div class="repo-overview-head">
-        <a class="repo-name" href="${escapeHtml(data.html_url || data.repo_url)}" target="_blank" rel="noreferrer">${escapeHtml(data.full_name)}</a>
-        ${tags}
-        ${data.cached ? '<span class="repo-cached">服务端缓存</span>' : ""}
-      </div>
-      <div class="repo-desc">${escapeHtml(data.description || "暂无中文简介")}</div>
-      <div class="repo-stats">${stats}</div>
-      <div class="repo-meta">
-        <span>主语言 <b>${escapeHtml(data.language || "—")}</b></span>
-        <span>开源协议 <b>${escapeHtml(licenseText)}</b></span>
-        <span>最后更新 <b>${formatRepoTime(data.updated_at)}</b></span>
-        <span>默认分支 <b>${escapeHtml(branches.default_branch || "—")}</b></span>
-        <span>最近推送 <b>${formatRepoTime(data.pushed_at)}</b></span>
-      </div>
-      ${notes}
-      <div class="repo-foot">数据来源 GitHub · 拉取于 ${formatTime(data.fetched_at)}${data.cached ? "（缓存命中）" : ""}</div>
-    </div>`;
 }
 
 export function normalizeTask(task) {
@@ -233,7 +120,7 @@ export function renderBanner(system, sessions, currentSessionId) {
     <button class="btn btn-small" type="button" data-action="go-running" data-session="${escapeHtml(running.session_id)}" data-task="${escapeHtml(running.id)}">查看任务</button>`;
 }
 
-export function renderInputCard({ session, system, submitting, error, overview }) {
+export function renderInputCard({ session, system, submitting, error }) {
   const draft = session?.draft || { repo_url: "", requirement: "" };
   const deepseekOk = system?.deepseek?.status === "configured";
   const dockerOk = system?.docker?.status === "available";
@@ -263,9 +150,8 @@ export function renderInputCard({ session, system, submitting, error, overview }
       <div class="field">
         <label for="repoInput">GitHub 仓库地址</label>
         <input id="repoInput" type="text" placeholder="https://github.com/owner/repo" value="${escapeHtml(draft.repo_url)}" autocomplete="off" spellcheck="false" />
-        <span class="hint" style="align-self:flex-start;">仅支持公开仓库；可省略 https://，提交前会自动补全。</span>
+        <span class="hint" style="align-self:flex-start;">仅支持公开仓库；可省略 https://，提交前会自动补全。仓库概况可在左侧栏「项目展示」查看。</span>
       </div>
-      <div class="repo-preview" id="repoPreview">${renderRepoOverview(overview, { compact: true })}</div>
       <div class="field">
         <label for="reqInput">需求描述</label>
         <textarea id="reqInput" maxlength="2000" placeholder="例如：修复空输入下返回 None 的缺陷，并补充回归测试">${escapeHtml(draft.requirement)}</textarea>
@@ -336,21 +222,6 @@ function renderLinkedItemsSection(items) {
     <div class="section">
       <div class="section-head"><h3>关联 Issue/PR</h3><span class="tag">${items.length} 条</span></div>
       <div class="section-body"><div class="linked-list">${rows}</div></div>
-    </div>`;
-}
-
-function renderRepoOverviewSection(task, ui) {
-  if (!task.repo_url) return "";
-  const overview = ui?.overviews?.[task.id] || { status: "loading" };
-  const refreshing = Boolean(overview.refreshing);
-  return `
-    <div class="section">
-      <div class="section-head">
-        <h3>仓库概况</h3>
-        <span class="tag">GitHub</span>
-        <button class="btn btn-ghost btn-small" type="button" data-action="refresh-overview" data-task="${escapeHtml(task.id)}" ${refreshing ? "disabled" : ""}>${refreshing ? "刷新中…" : "刷新"}</button>
-      </div>
-      <div class="section-body">${renderRepoOverview(overview)}</div>
     </div>`;
 }
 
@@ -517,7 +388,6 @@ function renderTaskBody(task, ui) {
     <div class="task-body">
       ${renderStageTrack(task)}
       ${task.failure ? renderFailure(task.failure) : ""}
-      ${renderRepoOverviewSection(task, ui)}
       ${renderTaskCardSection(task.task_card)}
       ${renderLinkedItemsSection(task.linked_items)}
       ${renderContextSection(task.context)}
@@ -569,6 +439,7 @@ export function renderTasks(session, tasks, expandedTaskId, ui) {
             </div>
             <div class="task-actions" data-stop-propagation="1">
               <span class="status ${escapeHtml(task.status)}">${statusLabel(task.status)}</span>
+              ${task.repo_url ? `<button class="btn btn-small" type="button" data-action="open-project" data-repo="${escapeHtml(task.repo_url)}">项目展示</button>` : ""}
               ${canStop ? `<button class="btn btn-small btn-danger" type="button" data-action="stop-task" data-id="${escapeHtml(task.id)}">停止</button>` : ""}
               ${canRerun ? `<button class="btn btn-small" type="button" data-action="rerun-task" data-id="${escapeHtml(task.id)}">重新运行</button>` : ""}
             </div>

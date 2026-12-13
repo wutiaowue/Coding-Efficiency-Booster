@@ -1,16 +1,16 @@
-import { api, ApiError } from "./api.js?v=20261213-1";
-import { initTheme } from "./theme.js?v=20261213-1";
-import { TaskStreamManager } from "./stream.js?v=20261213-1";
+import { api, ApiError } from "./api.js?v=20261213-3";
+import { initTheme } from "./theme.js?v=20261213-3";
+import { TaskStreamManager } from "./stream.js?v=20261213-3";
+import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-3";
 import {
   formatTime,
   normalizeTask,
   renderBanner,
   renderEnvChips,
   renderInputCard,
-  renderRepoOverview,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-1";
+} from "./render.js?v=20261213-3";
 
 const state = {
   sessions: [],
@@ -18,8 +18,9 @@ const state = {
   session: null,
   tasks: {},
   expandedTaskId: null,
-  ui: { diffRounds: {}, verifyRounds: {}, overviews: {} },
-  inputOverview: { repoUrl: "", status: "idle", data: null, error: "" },
+  ui: { diffRounds: {}, verifyRounds: {} },
+  view: "workbench",
+  projects: { repoUrl: "", data: null },
   system: null,
   settings: null,
   searchQuery: "",
@@ -36,11 +37,9 @@ let draftTimer = null;
 let searchTimer = null;
 let searchSeq = 0;
 let confirmResolver = null;
-let overviewTimer = null;
 let overviewRequestSeq = 0;
+let projectCard = null;
 const refreshTimers = new Map();
-
-const REPO_OVERVIEW_REFRESH_MS = 60000;
 
 const streams = new TaskStreamManager({
   onEvent: (taskId, type, data) => applyEvent(taskId, type, data),
@@ -129,129 +128,124 @@ function renderBannerArea() {
 }
 
 function renderInput() {
-  const draftRepoUrl = normalizeRepoUrl(state.session?.draft?.repo_url || "");
-  const overview =
-    state.inputOverview.repoUrl && state.inputOverview.repoUrl === draftRepoUrl
-      ? state.inputOverview
-      : null;
   document.getElementById("inputHost").innerHTML = renderInputCard({
     session: state.session,
     system: state.system,
     submitting: state.submitting,
     error: "",
-    overview,
   });
 }
 
-/* ---------------- 仓库概况 ---------------- */
+/* ---------------- 视图切换与项目展示 ---------------- */
 
-function currentInputRepoUrl() {
-  const repoUrl = normalizeRepoUrl(document.getElementById("repoInput")?.value || "");
-  return REPO_PATTERN.test(repoUrl) ? repoUrl : "";
+const VIEW_HOSTS = { workbench: "workbenchView", projects: "projectsView" };
+
+/** 进入项目展示页时预填的仓库：会话草稿 > 展开任务 > 会话最近任务。 */
+function currentOverviewRepo() {
+  const draftRepo = normalizeRepoUrl(state.session?.draft?.repo_url || "");
+  if (REPO_PATTERN.test(draftRepo)) return draftRepo;
+  const expanded = state.tasks[state.expandedTaskId];
+  if (expanded?.repo_url) return expanded.repo_url;
+  const latest = (state.session?.tasks || [])[0];
+  return latest?.repo_url || "";
 }
 
-function patchRepoPreview() {
-  const host = document.getElementById("repoPreview");
+function setProjectError(message) {
+  const errorBox = document.getElementById("projectError");
+  if (!errorBox) return;
+  errorBox.textContent = message || "";
+  errorBox.classList.toggle("hidden", !message);
+}
+
+function setView(view, options = {}) {
+  const next = view === "projects" ? "projects" : "workbench";
+  state.view = next;
+  Object.entries(VIEW_HOSTS).forEach(([key, hostId]) => {
+    document.getElementById(hostId)?.classList.toggle("hidden", key !== next);
+  });
+  document.querySelectorAll('[data-action="switch-view"]').forEach((button) => {
+    const active = button.dataset.view === next;
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+  if (next !== "projects") return;
+  const input = document.getElementById("projectRepoInput");
+  if (input) {
+    if (options.repo) input.value = options.repo;
+    else if (!input.value) input.value = currentOverviewRepo();
+    input.focus();
+  }
+  if (options.generate) generateProject();
+}
+
+function initProjectCard() {
+  const host = document.getElementById("projectCardHost");
   if (!host) return;
-  const repoUrl = currentInputRepoUrl();
-  const overview =
-    repoUrl && state.inputOverview.repoUrl === repoUrl ? state.inputOverview : null;
-  host.innerHTML = overview ? renderRepoOverview(overview, { compact: true }) : "";
+  projectCard = new RepoOverviewCard(
+    host,
+    {
+      status: "idle",
+      variant: "detail",
+      showTitle: false,
+      showRefresh: true,
+      emptyText: "输入仓库地址并点击「生成概况」后展示仓库信息",
+    },
+    {
+      onRefresh: () => generateProject({ force: true }),
+      onRetry: () => generateProject(),
+    },
+  );
 }
 
-async function loadInputOverview(repoUrl, options = {}) {
-  if (!repoUrl) {
-    state.inputOverview = { repoUrl: "", status: "idle", data: null, error: "" };
-    patchRepoPreview();
+/** 由用户点击「生成概况」/刷新/重试触发；输入地址本身不会发起请求。 */
+async function generateProject(options = {}) {
+  const repoUrl = normalizeRepoUrl(document.getElementById("projectRepoInput")?.value || "");
+  if (!REPO_PATTERN.test(repoUrl)) {
+    setProjectError("仓库地址必须为公开 GitHub 仓库，格式如 https://github.com/owner/repo");
     return;
   }
+  setProjectError("");
+  const previous = state.projects.repoUrl === repoUrl ? state.projects.data : null;
   const seq = ++overviewRequestSeq;
-  const previous = state.inputOverview;
-  state.inputOverview = {
-    repoUrl,
-    status: previous.repoUrl === repoUrl && previous.data ? "ready" : "loading",
-    data: previous.repoUrl === repoUrl ? previous.data : null,
+  const button = document.getElementById("generateProjectBtn");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "生成中…";
+  }
+  projectCard?.update({
+    status: previous ? "ready" : "loading",
+    data: previous,
     error: "",
-  };
-  patchRepoPreview();
+    refreshing: Boolean(previous),
+  });
   try {
-    const payload = await api.getRepoOverview(repoUrl, options.force);
+    const payload = await api.getRepoOverview(repoUrl, Boolean(options.force));
     if (seq !== overviewRequestSeq) return;
-    state.inputOverview = {
-      repoUrl,
+    state.projects = { repoUrl, data: payload.data };
+    projectCard?.update({
       status: "ready",
       data: payload.data,
       error: "",
-    };
-  } catch (error) {
-    if (seq !== overviewRequestSeq) return;
-    state.inputOverview = {
-      repoUrl,
-      status: "error",
-      data: null,
-      error: error.message || "仓库概况读取失败",
-    };
-  }
-  patchRepoPreview();
-}
-
-function scheduleInputOverview() {
-  clearTimeout(overviewTimer);
-  const repoUrl = currentInputRepoUrl();
-  if (!repoUrl) {
-    state.inputOverview = { repoUrl: "", status: "idle", data: null, error: "" };
-    patchRepoPreview();
-    return;
-  }
-  if (state.inputOverview.repoUrl === repoUrl && state.inputOverview.status === "ready") {
-    patchRepoPreview();
-    return;
-  }
-  overviewTimer = setTimeout(() => loadInputOverview(repoUrl), 600);
-}
-
-async function loadTaskOverview(taskId, options = {}) {
-  const task = state.tasks[taskId];
-  const repoUrl = task?.repo_url;
-  if (!repoUrl) return;
-  const previous = state.ui.overviews[taskId];
-  state.ui.overviews[taskId] = {
-    repoUrl,
-    status: previous?.data ? "ready" : "loading",
-    refreshing: Boolean(previous?.data),
-    data: previous?.data || null,
-    error: "",
-  };
-  scheduleRender();
-  try {
-    const payload = await api.getRepoOverview(repoUrl, options.force);
-    state.ui.overviews[taskId] = {
-      repoUrl,
-      status: "ready",
       refreshing: false,
-      data: payload.data,
-      error: "",
-    };
+    });
   } catch (error) {
+    if (seq !== overviewRequestSeq) return;
     const message = error.message || "仓库概况读取失败";
-    state.ui.overviews[taskId] = {
-      repoUrl,
-      status: previous?.data ? "ready" : "error",
-      refreshing: false,
-      data: previous?.data || null,
+    state.projects = { repoUrl, data: previous };
+    projectCard?.update({
+      status: previous ? "ready" : "error",
+      data: previous,
       error: message,
-    };
-    if (!previous?.data) showToast(message, "error");
+      refreshing: false,
+    });
+    if (!previous) showToast(message, "error");
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "生成概况";
+    }
   }
-  scheduleRender();
-}
-
-function ensureTaskOverview(taskId) {
-  const task = state.tasks[taskId];
-  if (!task?.repo_url) return;
-  const existing = state.ui.overviews[taskId];
-  if (existing && existing.repoUrl === task.repo_url && existing.status === "ready") return;
-  loadTaskOverview(taskId, { force: false });
 }
 
 function renderTaskArea() {
@@ -392,7 +386,6 @@ async function selectSession(sessionId, options = {}) {
       if (state.expandedTaskId) await ensureTaskDetail(state.expandedTaskId, true).catch(() => {});
     }
     running.forEach((task) => streams.open(task.id));
-    if (state.expandedTaskId) ensureTaskOverview(state.expandedTaskId);
     renderInput();
     renderTaskArea();
     renderSidebar();
@@ -616,11 +609,9 @@ async function submitTask() {
       state.session.tasks = state.session.tasks || [];
       state.session.tasks.unshift(normalizeTask(newTask));
     }
-    state.inputOverview = { repoUrl: "", status: "idle", data: null, error: "" };
     renderInput();
     renderTaskArea();
     streams.open(newTask.id);
-    ensureTaskOverview(newTask.id);
     showToast(`任务已创建${sessionTitle ? `（${sessionTitle}）` : ""}`, "ok");
     await Promise.all([loadSessions(), refreshSessionSummary(sessionId)]);
     refreshTaskDetail(newTask.id, true);
@@ -669,7 +660,6 @@ async function rerunTask(taskId) {
     state.tasks[newTask.id] = newTask;
     state.expandedTaskId = newTask.id;
     streams.open(newTask.id);
-    ensureTaskOverview(newTask.id);
     scheduleRender();
     showToast("已生成新的重跑任务", "ok");
     await Promise.all([loadSessions(), refreshSessionSummary(data.session_id)]);
@@ -852,11 +842,14 @@ function bindEvents() {
       state.expandedTaskId = taskId;
       renderTaskArea();
       await ensureTaskDetail(taskId, true).catch(() => {});
-      ensureTaskOverview(taskId);
       if (state.tasks[taskId]?.status === "running") streams.open(taskId);
       renderTaskArea();
-    } else if (action === "refresh-overview") {
-      await loadTaskOverview(target.dataset.task, { force: true });
+    } else if (action === "switch-view") {
+      setView(target.dataset.view);
+    } else if (action === "generate-project") {
+      await generateProject();
+    } else if (action === "open-project") {
+      setView("projects", { repo: target.dataset.repo, generate: true });
     } else if (action === "stop-task") {
       await stopTask(target.dataset.id);
     } else if (action === "rerun-task") {
@@ -880,7 +873,6 @@ function bindEvents() {
       const taskId = target.dataset.task;
       state.expandedTaskId = taskId;
       await ensureTaskDetail(taskId, true).catch(() => {});
-      ensureTaskOverview(taskId);
       renderTaskArea();
     } else if (action === "close-settings") {
       document.getElementById("settingsModal").classList.add("hidden");
@@ -898,11 +890,19 @@ function bindEvents() {
       scheduleDraftSave();
     } else if (event.target.id === "repoInput") {
       scheduleDraftSave();
-      scheduleInputOverview();
+    } else if (event.target.id === "projectRepoInput") {
+      // 仅输入地址不发起请求，由「生成概况」按钮决定
+      setProjectError("");
     }
   });
 
   document.addEventListener("keydown", (event) => {
+    if (event.target.id === "projectRepoInput" && event.key === "Enter") {
+      if (event.isComposing) return;
+      event.preventDefault();
+      generateProject();
+      return;
+    }
     if (event.target.id === "reqInput" && event.key === "Enter") {
       if (event.isComposing) return;
       // Enter 发起任务；Ctrl/Shift/Alt/Meta + Enter 显式插入换行
@@ -953,16 +953,11 @@ async function pollRunningTasks() {
 
 /* ---------------- 启动 ---------------- */
 
-function refreshVisibleOverview() {
-  if (document.hidden || !state.expandedTaskId) return;
-  const overview = state.ui.overviews[state.expandedTaskId];
-  if (!overview || overview.status !== "ready" || overview.refreshing) return;
-  loadTaskOverview(state.expandedTaskId, { force: false });
-}
-
 async function bootstrap() {
   initTheme();
+  initProjectCard();
   bindEvents();
+  setView("workbench");
   renderHeader();
   renderSidebar();
   await Promise.allSettled([refreshSystemStatus(), loadSessions()]);
@@ -972,11 +967,8 @@ async function bootstrap() {
     renderInput();
     renderTaskArea();
   }
-  const draftRepoUrl = currentInputRepoUrl();
-  if (draftRepoUrl) loadInputOverview(draftRepoUrl);
   setInterval(refreshSystemStatus, 15000);
   setInterval(pollRunningTasks, 5000);
-  setInterval(refreshVisibleOverview, REPO_OVERVIEW_REFRESH_MS);
 }
 
 bootstrap();

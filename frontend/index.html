@@ -20,6 +20,17 @@
 
       <button class="btn btn-primary new-session" id="newSessionBtn">+ 新建会话</button>
 
+      <nav class="sidebar-nav" aria-label="主导航" id="sidebarNav">
+        <button class="nav-item active" type="button" data-action="switch-view" data-view="workbench" aria-current="page">
+          <span class="nav-icon" aria-hidden="true">▦</span>
+          <span class="nav-label">工作台</span>
+        </button>
+        <button class="nav-item" type="button" data-action="switch-view" data-view="projects">
+          <span class="nav-icon" aria-hidden="true">▤</span>
+          <span class="nav-label">项目展示</span>
+        </button>
+      </nav>
+
       <div class="search-box">
         <input id="sessionSearch" type="search" placeholder="搜索会话标题或仓库" autocomplete="off" />
       </div>
@@ -49,8 +60,29 @@
       <div class="banner hidden" id="banner"></div>
 
       <section class="content" id="mainContent">
-        <div id="inputHost"></div>
-        <div id="tasksHost"></div>
+        <div id="workbenchView">
+          <div id="inputHost"></div>
+          <div id="tasksHost"></div>
+        </div>
+
+        <div id="projectsView" class="hidden">
+          <section class="projects-view">
+            <div class="projects-head">
+              <h2>项目展示</h2>
+              <p class="sub">输入公开仓库地址后点击「生成概况」，系统才会拉取仓库信息并生成中文简介；仅输入地址不会发起请求。</p>
+            </div>
+            <div class="projects-form">
+              <div class="field">
+                <label for="projectRepoInput">GitHub 仓库地址</label>
+                <input id="projectRepoInput" type="text" placeholder="https://github.com/owner/repo" autocomplete="off" spellcheck="false" />
+                <span class="hint">仅支持公开仓库；可省略 https://，也支持 owner/repo 形式。</span>
+              </div>
+              <button class="btn btn-primary" id="generateProjectBtn" type="button" data-action="generate-project">生成概况</button>
+            </div>
+            <div class="form-error hidden" id="projectError"></div>
+            <div id="projectCardHost" class="project-card-host"></div>
+          </section>
+        </div>
       </section>
     </main>
   </div>
@@ -100,6 +132,6 @@
 
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=20261213-1"></script>
+  <script type="module" src="./js/app.js?v=20261213-3"></script>
 </body>
 </html>

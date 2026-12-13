@@ -1,4 +1,4 @@
-import { escapeHtml, formatCount, formatTime } from "./utils/format.js?v=20261213-9";
+import { escapeHtml, formatCount, formatTime } from "./utils/format.js?v=20261213-11";
 
 export { escapeHtml, formatTime };
 
@@ -91,10 +91,12 @@ export function renderEnvChips(system) {
 }
 
 export function renderSessionList(sessions, currentSessionId) {
-  if (!sessions.length) {
+  // 空白会话只用于承接新任务，不在会话历史中展示；有任务后才进入列表
+  const visible = sessions.filter((session) => (session.task_count || 0) > 0);
+  if (!visible.length) {
     return `<div class="empty-state" style="margin-top:18px;font-size:12px;">暂无会话，点击上方开始</div>`;
   }
-  return sessions
+  return visible
     .map((session) => {
       const active = session.id === currentSessionId ? "active" : "";
       const status = session.last_task_status

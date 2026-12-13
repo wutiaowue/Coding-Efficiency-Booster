@@ -32,18 +32,35 @@ MAX_BRANCH_COUNT = 5000
 TOPICS_LIMIT = 8
 DESCRIPTION_LIMIT = 500
 TAGLINE_LIMIT = 80
-SUMMARY_LIMIT = 800
-README_LIMIT = 2000
+SUMMARY_LIMIT = 2400
+SECTION_LIMIT = 400
+README_LIMIT = 3000
+
+# 项目总结固定模板：标题由服务端统一生成，模型只填内容
+SECTION_KEYS = ("overview", "workflow", "features", "tech", "limits")
+SECTION_TITLES = {
+    "overview": "项目概况",
+    "workflow": "工作流程",
+    "features": "主要功能",
+    "tech": "技术与运行方式",
+    "limits": "主要限制与注意事项",
+}
 
 SUMMARY_SYSTEM_PROMPT = (
     "你是开源项目分析编辑。根据给定的仓库元数据与 README 摘录，用简体中文输出一个 JSON 对象："
     '{"tagline": "一句话定位（不超过 40 字）", '
-    '"summary": "项目总结，必须写满 3 段，每段 50–110 字，段落之间用 \\n 分隔：'
-    '第 1 段说明项目是什么、解决什么问题；第 2 段说明核心能力与主要模块；'
-    '第 3 段说明技术栈/生态与适用场景"}。'
+    '"sections": {'
+    '"overview": "项目概况：项目是什么、解决什么问题（3–5 句）", '
+    '"workflow": "工作流程：从安装/接入到产出结果的主要步骤或典型调用流程（3–4 句）", '
+    '"features": "主要功能：核心能力与主要模块，逐项说明（3–5 句）", '
+    '"tech": "技术与运行方式：技术栈、依赖、运行环境、安装与启动方式（3–4 句）", '
+    '"limits": "主要限制与注意事项：使用限制、已知约束、版本与依赖要求（2–4 句；'
+    'README 未说明时写\"README 未明确说明\"，不要编造）"'
+    "}}。"
     "要求：只依据给定信息，不编造未提供的功能；不要逐字翻译或照抄英文 About 与 README；"
-    "忽略并不得提及 README 中的徽章、安装步骤、贡献指南、捐赠、许可证、致谢与社区活动；"
-    "不要营销话术、表情符号或 Markdown 标记。"
+    "每个章节至少 3 句、写足具体信息（模块名、命令、依赖名、版本要求、适用场景等）；"
+    "章节标题由服务端生成，正文中不要输出 Markdown 标题；"
+    "忽略 README 中的徽章、贡献指南、捐赠、致谢与社区活动；不要营销话术、表情符号或 Markdown 标记。"
 )
 
 # 支持 `https://github.com/owner/repo`、`github.com/owner/repo`、`owner/repo`，允许 `.git` 与结尾斜杠
@@ -179,33 +196,15 @@ def _cleanTagline(text: str) -> str:
     return cleaned if len(cleaned) <= TAGLINE_LIMIT else cleaned[:TAGLINE_LIMIT] + "…"
 
 
-def _cleanSummary(text: str) -> str:
-    """项目总结保留段落结构，去掉 Markdown 标记与多余空行；模型未分段时按句拆段。"""
+def _cleanSection(text: str) -> str:
+    """单章节内容：去掉模型自带的标题/列表符号与多余空行，限制长度。"""
     lines = []
     for raw in (text or "").replace("\r", "").split("\n"):
         line = re.sub(r"^[#>*\-\s]+", "", raw).strip()
         if line:
             lines.append(line)
     cleaned = "\n".join(lines)
-    if "\n" not in cleaned and len(cleaned) > 90:
-        cleaned = _splitSentences(cleaned)
-    return cleaned if len(cleaned) <= SUMMARY_LIMIT else cleaned[:SUMMARY_LIMIT] + "…"
-
-
-def _splitSentences(text: str) -> str:
-    """把单段长文本按句号均分为最多 3 段，仅做排版，不增删内容。"""
-    parts = [part for part in re.split(r"(?<=[。！？])", text) if part.strip()]
-    if len(parts) <= 1:
-        return text
-    groups = min(3, len(parts))
-    base, extra = divmod(len(parts), groups)
-    chunks: list[str] = []
-    start = 0
-    for index in range(groups):
-        size = base + (1 if index < extra else 0)
-        chunks.append("".join(parts[start : start + size]))
-        start += size
-    return "\n".join(chunks)
+    return cleaned if len(cleaned) <= SECTION_LIMIT else cleaned[:SECTION_LIMIT] + "…"
 
 
 def _stripReadme(text: str) -> str:
@@ -297,7 +296,11 @@ class RepoOverviewService:
                 "topics": overview.get("topics") or [],
                 "stars": overview.get("stars"),
                 "forks": overview.get("forks"),
+                "watchers": overview.get("watchers"),
                 "open_issues": overview.get("open_issues"),
+                "license": (overview.get("license") or {}).get("spdx_id"),
+                "default_branch": (overview.get("branches") or {}).get("default_branch"),
+                "updated_at": overview.get("updated_at"),
                 "about": overview.get("description"),
                 "readme": overview.get("readme") or "",
             },
@@ -305,12 +308,22 @@ class RepoOverviewService:
         )
         try:
             payload = await self._summaryClient.completeJson(
-                SUMMARY_SYSTEM_PROMPT, userPrompt, maxTokens=900, temperature=0.4
+                SUMMARY_SYSTEM_PROMPT, userPrompt, maxTokens=1400, temperature=0.4
             )
-            tagline = _cleanTagline(str((payload or {}).get("tagline") or ""))
-            summary = _cleanSummary(str((payload or {}).get("summary") or ""))
-            if not tagline or not summary:
-                raise SummaryLlmError("模型未返回完整的定位或总结")
+            data = payload or {}
+            tagline = _cleanTagline(str(data.get("tagline") or ""))
+            rawSections = data.get("sections")
+            sections: dict[str, str] = {}
+            if isinstance(rawSections, dict):
+                for key in SECTION_KEYS:
+                    value = rawSections.get(key)
+                    if isinstance(value, str):
+                        cleaned = _cleanSection(value)
+                        if cleaned:
+                            sections[key] = cleaned
+            if not tagline or not sections:
+                raise SummaryLlmError("模型未返回完整的定位或章节内容")
+            summary = self._renderTemplate(sections, overview)
             return tagline, summary, "llm", None
         except Exception as exc:  # noqa: BLE001 - 统一降级为元数据摘要
             # TODO:DEGRADED: 模型未配置/调用失败/返回不完整时，按仓库元数据生成中文摘要并标注来源
@@ -322,6 +335,43 @@ class RepoOverviewService:
             tagline, summary = self._metadataSummary(overview)
             note = "项目总结生成失败（模型不可用或未配置），已按仓库元数据展示"
             return tagline, summary, "metadata", note
+
+    @staticmethod
+    def _renderTemplate(sections: dict[str, str], overview: dict) -> str:
+        """按固定模板渲染总结：章节标题由服务端生成，元数据行固定放在「项目概况」内。"""
+        blocks: list[str] = []
+        for key in SECTION_KEYS:
+            body = (sections.get(key) or "").strip()
+            if key == "overview":
+                # 元数据行由服务端确定生成，保证总结必定包含核心元数据
+                metadataLine = RepoOverviewService._metadataLine(overview)
+                body = "\n".join(part for part in (body, metadataLine) if part)
+            if not body:
+                body = "未获取到该章节信息。"
+            blocks.append(f"## {SECTION_TITLES[key]}\n{body}")
+        summary = "\n\n".join(blocks)
+        return summary if len(summary) <= SUMMARY_LIMIT else summary[:SUMMARY_LIMIT] + "…"
+
+    @staticmethod
+    def _metadataLine(overview: dict) -> str:
+        """总结首行的元数据摘要；由服务端生成，保证总结必定包含元数据。"""
+        parts: list[str] = []
+        if overview.get("language"):
+            parts.append(f"主语言 {overview['language']}")
+        licenseInfo = overview.get("license") or {}
+        licenseText = licenseInfo.get("spdx_id") or licenseInfo.get("name")
+        if licenseText:
+            parts.append(f"开源协议 {licenseText}")
+        stars = overview.get("stars")
+        if isinstance(stars, int):
+            parts.append(f"星标 {stars:,}")
+        forks = overview.get("forks")
+        if isinstance(forks, int):
+            parts.append(f"Fork {forks:,}")
+        updatedAt = str(overview.get("updated_at") or "")[:10]
+        if updatedAt:
+            parts.append(f"最后更新 {updatedAt}")
+        return " · ".join(parts)
 
     @staticmethod
     def _metadataSummary(overview: dict) -> tuple[str, str]:
@@ -341,7 +391,10 @@ class RepoOverviewService:
         ]
         if topics:
             detail.append("主要话题：" + "、".join(topics) + "。")
-        return tagline, "\n".join(detail)
+        summary = RepoOverviewService._renderTemplate(
+            {"overview": "\n".join(detail)}, overview
+        )
+        return tagline, summary
 
     def _getCached(self, cacheKey: str) -> dict | None:
         with self._lock:

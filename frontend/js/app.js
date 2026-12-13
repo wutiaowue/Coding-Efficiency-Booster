@@ -1,7 +1,7 @@
-import { api, ApiError } from "./api.js?v=20261213-4";
-import { initTheme } from "./theme.js?v=20261213-4";
-import { TaskStreamManager } from "./stream.js?v=20261213-4";
-import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-4";
+import { api, ApiError } from "./api.js?v=20261213-6";
+import { initTheme } from "./theme.js?v=20261213-6";
+import { TaskStreamManager } from "./stream.js?v=20261213-6";
+import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-6";
 import {
   formatTime,
   normalizeTask,
@@ -10,7 +10,7 @@ import {
   renderInputCard,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-4";
+} from "./render.js?v=20261213-6";
 
 const state = {
   sessions: [],
@@ -189,7 +189,7 @@ function initProjectCard() {
       variant: "detail",
       showTitle: false,
       showRefresh: true,
-      emptyText: "输入仓库地址并点击「生成概况」后展示仓库信息",
+      emptyText: "输入仓库地址并点击「生成总结」后展示仓库信息",
     },
     {
       onRefresh: () => generateProject({ force: true }),
@@ -198,7 +198,7 @@ function initProjectCard() {
   );
 }
 
-/** 由用户点击「生成概况」/刷新/重试触发；输入地址本身不会发起请求。 */
+/** 由用户点击「生成总结」/刷新/重试触发；输入地址本身不会发起请求。 */
 async function generateProject(options = {}) {
   const repoUrl = normalizeRepoUrl(document.getElementById("projectRepoInput")?.value || "");
   if (!REPO_PATTERN.test(repoUrl)) {
@@ -243,7 +243,7 @@ async function generateProject(options = {}) {
   } finally {
     if (button) {
       button.disabled = false;
-      button.textContent = "生成概况";
+      button.textContent = "生成总结";
     }
   }
 }
@@ -891,7 +891,7 @@ function bindEvents() {
     } else if (event.target.id === "repoInput") {
       scheduleDraftSave();
     } else if (event.target.id === "projectRepoInput") {
-      // 仅输入地址不发起请求，由「生成概况」按钮决定
+      // 仅输入地址不发起请求，由「生成总结」按钮决定
       setProjectError("");
     }
   });

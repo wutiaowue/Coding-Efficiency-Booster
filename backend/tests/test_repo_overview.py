@@ -8,7 +8,7 @@ from app.services import repo_overview
 from app.services.repo_overview import (
     MAX_BRANCH_COUNT,
     RepoOverviewService,
-    _cleanSummary,
+    _cleanSection,
     _cleanTagline,
     _lastPage,
     _stripReadme,
@@ -24,7 +24,13 @@ class FakeSummary:
     def __init__(self, result: dict | None = None, error: Exception | None = None) -> None:
         self.result = result or {
             "tagline": "一个用于演示 GitHub 基础操作的示例仓库。",
-            "summary": "这是一个用于练习 GitHub 基础操作的示例仓库。\n它包含 README 与示例文件，适合初学者了解仓库创建与提交流程。",
+            "sections": {
+                "overview": "这是一个用于练习 GitHub 基础操作的示例仓库，覆盖仓库创建与提交流程。",
+                "workflow": "打开仓库 README，按示例完成分支创建、提交与合并，再核对提交记录。",
+                "features": "提供 README 与示例文件，演示 Issue、分支和 Pull Request 的基本用法。",
+                "tech": "仓库以 README 文档为主，无运行时依赖，直接在 GitHub 网页操作即可。",
+                "limits": "仅用于新手练习，不包含可运行工程，也不适合作为生产项目模板。",
+            },
         }
         self.error = error
         self.calls = 0
@@ -122,20 +128,11 @@ def test_last_page_from_link_header():
     assert _lastPage({}) is None
 
 
-def test_clean_tagline_and_summary():
+def test_clean_tagline_and_section():
     assert _cleanTagline("“一个中文定位。”") == "一个中文定位。"
     assert _cleanTagline("项目定位：一个中文定位。") == "一个中文定位。"
-    assert _cleanSummary("# 标题\n\n第一段。\n- 第二段。") == "标题\n第一段。\n第二段。"
-    assert len(_cleanSummary("x" * 1200)) == repo_overview.SUMMARY_LIMIT + 1
-
-
-def test_clean_summary_splits_long_single_paragraph():
-    sentence = "这是一个用于测试自动分段的较长句子，包含足够的信息量。"
-    text = sentence * 4
-    cleaned = _cleanSummary(text)
-    assert cleaned.count("\n") == 2
-    assert cleaned.replace("\n", "") == text
-
+    assert _cleanSection("## 项目概况\n\n第一段。\n- 第二段。") == "项目概况\n第一段。\n第二段。"
+    assert len(_cleanSection("x" * 1200)) == repo_overview.SECTION_LIMIT + 1
 
 def test_strip_readme_removes_noise():
     raw = "# 标题\n![badge](https://x/y.svg)\n```py\nprint(1)\n```\n正文内容"
@@ -237,7 +234,13 @@ def test_attach_summary_uses_model(monkeypatch):
     summary = FakeSummary(
         {
             "tagline": "面向初学者的 GitHub 示例仓库。",
-            "summary": "这是一个用于演示 GitHub 基础操作的仓库。\n包含 README 与示例文件。",
+            "sections": {
+                "overview": "这是一个用于演示 GitHub 基础操作的仓库，覆盖仓库创建与提交。",
+                "workflow": "按 README 提示创建分支、提交改动并合并到主分支。",
+                "features": "包含 README 与示例文件，演示 Issue 与 Pull Request 流程。",
+                "tech": "以文档为主，无运行时依赖，直接在 GitHub 上操作。",
+                "limits": "仅用于新手练习，不包含可运行工程。",
+            },
         }
     )
     service = makeService(summary)
@@ -250,12 +253,22 @@ def test_attach_summary_uses_model(monkeypatch):
 
     assert data["description"] == "面向初学者的 GitHub 示例仓库。"
     assert data["description_source"] == "llm"
-    assert data["summary"] == "这是一个用于演示 GitHub 基础操作的仓库。\n包含 README 与示例文件。"
+    assert data["summary"].startswith("## 项目概况\n")
+    # 五个章节标题齐全且顺序固定，元数据行落在「项目概况」章节内
+    assert data["summary"].index("主语言 Python · 开源协议 MIT · 星标 4,067 · Fork 7,992 · 最后更新 2026-12-12") < data["summary"].index(
+        "## 工作流程"
+    )
+    for title in repo_overview.SECTION_TITLES.values():
+        assert f"## {title}" in data["summary"]
+    assert "这是一个用于演示 GitHub 基础操作的仓库" in data["summary"]
     assert data["summary_source"] == "llm"
     assert data["note"] is None
     assert summary.calls == 1
-    # README 摘录参与提示词
+    # README 摘录与元数据都参与提示词
     assert "This is a demo repository" in summary.lastUserPrompt
+    assert '"stars": 4067' in summary.lastUserPrompt
+    assert '"license": "MIT"' in summary.lastUserPrompt
+    assert '"default_branch": "master"' in summary.lastUserPrompt
 
 
 def test_attach_summary_degrades_to_metadata(monkeypatch):
@@ -273,6 +286,9 @@ def test_attach_summary_degrades_to_metadata(monkeypatch):
     assert data["note"] == "项目总结生成失败（模型不可用或未配置），已按仓库元数据展示"
     assert "Python" in data["description"]
     assert "主语言 Python" in data["summary"]
+    assert "## 项目概况" in data["summary"]
+    # 降级时缺失章节如实标注，不编造内容
+    assert "未获取到该章节信息。" in data["summary"]
     assert data["summary"] != "My first repository on GitHub!"
 
 
@@ -352,7 +368,13 @@ def fakeSummaryComplete(success: bool = True):
             raise RuntimeError("model down")
         return {
             "tagline": "示例仓库的中文定位。",
-            "summary": "第一段：示例仓库的项目总结。\n第二段：补充技术栈与使用场景。",
+            "sections": {
+                "overview": "第一段：示例仓库的项目概况。",
+                "workflow": "第二段：从克隆仓库到提交改动的流程。",
+                "features": "第三段：示例仓库提供的主要功能。",
+                "tech": "第四段：技术栈与运行方式。",
+                "limits": "第五段：使用限制与注意事项。",
+            },
         }
 
     return completeJson
@@ -376,7 +398,9 @@ def test_api_overview_ok(client, monkeypatch):
     assert data["branches"]["default_branch"] == "master"
     assert data["license"]["spdx_id"] == "MIT"
     assert data["description"] == "示例仓库的中文定位。"
-    assert data["summary"].startswith("第一段")
+    assert data["summary"].startswith("## 项目概况\n")
+    assert "第一段：示例仓库的项目概况。" in data["summary"]
+    assert "## 主要限制与注意事项" in data["summary"]
     assert data["summary_source"] == "llm"
     assert data["note"] is None
     assert "readme" not in data

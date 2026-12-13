@@ -76,8 +76,8 @@ class AppSettings(BaseSettings):
     # 硅基流动（OpenAI 兼容）：用于仓库「项目总结」，未配置则降级为元数据摘要
     siliconflow_api_key: str = ""
     siliconflow_base_url: str = "https://api.siliconflow.cn/v1"
-    siliconflow_model: str = "Qwen/Qwen2.5-7B-Instruct"
-    siliconflow_timeout_sec: int = Field(default=30, ge=5, le=120)
+    siliconflow_model: str = "Qwen/Qwen3-8B"
+    siliconflow_timeout_sec: int = Field(default=45, ge=5, le=120)
 
     @model_validator(mode="after")
     def checkTimeoutConsistency(self) -> "AppSettings":

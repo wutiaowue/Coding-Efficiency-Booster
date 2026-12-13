@@ -51,6 +51,8 @@ class SummaryClient:
     ) -> dict:
         if not self.configured:
             raise SummaryLlmError("未配置 SILICONFLOW_API_KEY")
+        # Qwen3 默认开启思考模式（单次 40s+），生成总结只需结果，关闭后约 15s
+        extraBody = {"enable_thinking": False} if self.model.startswith("Qwen/Qwen3") else None
         try:
             response = await self._getClient().chat.completions.create(
                 model=self._settings.siliconflow_model,
@@ -62,6 +64,7 @@ class SummaryClient:
                 max_tokens=maxTokens,
                 temperature=temperature,
                 stream=False,
+                extra_body=extraBody,
             )
         except Exception as exc:
             logger.warning("项目总结模型调用失败: %s", type(exc).__name__)

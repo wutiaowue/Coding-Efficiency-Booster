@@ -18,7 +18,19 @@ const READY_DATA = {
   owner: "octocat",
   description: "一个用于演示 GitHub 基础操作的示例仓库。",
   description_source: "llm",
-  summary: "这是一个用于练习 GitHub 基础操作的示例仓库。\n它包含 README 与示例文件，适合初学者了解仓库创建与提交流程。",
+  summary: [
+    "## 项目概况",
+    "这是一个用于练习 GitHub 基础操作的示例仓库。",
+    "主语言 Python · 开源协议 MIT · 星标 4,067 · Fork 7,992 · 最后更新 2026-12-12",
+    "## 工作流程",
+    "按 README 提示创建分支、提交改动并合并。",
+    "## 主要功能",
+    "包含 README 与示例文件，适合初学者了解仓库创建与提交流程。",
+    "## 技术与运行方式",
+    "以文档为主，无运行时依赖。",
+    "## 主要限制与注意事项",
+    "仅用于新手练习，不包含可运行工程。",
+  ].join("\n"),
   summary_source: "llm",
   note: null,
   stars: 4067,
@@ -111,10 +123,15 @@ test("就绪态：fields 只渲染指定字段", () => {
   assert.doesNotMatch(html, /开放 Issue/);
 });
 
-test("就绪态：summary 按段落渲染并标注来源", () => {
+test("就绪态：summary 按模板章节渲染并标注来源", () => {
   const html = renderRepoOverviewCard({ status: "ready", data: READY_DATA });
   assert.match(html, /repo-summary/);
-  assert.equal((html.match(/<p>/g) || []).length, 2);
+  // `## 标题` 渲染为 h4，正文行渲染为 p
+  assert.equal((html.match(/<h4>/g) || []).length, 5);
+  assert.equal((html.match(/<p>/g) || []).length, 6);
+  assert.match(html, /<h4>项目概况<\/h4>/);
+  assert.match(html, /<h4>主要限制与注意事项<\/h4>/);
+  assert.doesNotMatch(html, /## 项目概况/);
 
   const degraded = renderRepoOverviewCard({
     status: "ready",

@@ -9,7 +9,7 @@
  * 详见 docs/design/05.仓库概况卡片组件说明.md。
  */
 
-import { escapeHtml, formatCount, formatRepoTime, formatTime } from "../utils/format.js?v=20261213-4";
+import { escapeHtml, formatCount, formatRepoTime, formatTime } from "../utils/format.js?v=20261213-6";
 
 /** 可配置展示字段；新增字段只需在此登记并在渲染中读取。 */
 export const REPO_CARD_FIELDS = [
@@ -134,19 +134,25 @@ function renderReady(props) {
     .filter(Boolean)
     .join("");
 
-  const summaryParagraphs = has("summary")
+  // 总结按 `## 章节标题` 解析：标题渲染为 h4，正文按行渲染为 p
+  const summaryNodes = has("summary")
     ? String(data.summary || "")
         .split("\n")
         .map((line) => line.trim())
         .filter(Boolean)
+        .map((line) =>
+          line.startsWith("## ")
+            ? `<h4>${escapeHtml(line.slice(3).trim())}</h4>`
+            : `<p>${escapeHtml(line)}</p>`,
+        )
     : [];
-  const summaryBlock = summaryParagraphs.length
+  const summaryBlock = summaryNodes.length
     ? `<div class="repo-summary">
         <div class="repo-summary-head">
           <span class="repo-summary-title">项目总结</span>
           ${summarySourceTag}
         </div>
-        ${summaryParagraphs.map((line) => `<p>${escapeHtml(line)}</p>`).join("")}
+        ${summaryNodes.join("")}
       </div>`
     : "";
 

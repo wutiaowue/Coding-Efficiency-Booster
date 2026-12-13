@@ -429,7 +429,9 @@ paths:
       description: |
         读取公开仓库核心概况（名称、中文项目总结、星标、分支数、主语言、协议、更新时间等）。
         项目总结由硅基流动（SiliconFlow）免费模型基于仓库元数据与 README 摘录生成，不照搬 About；
-        模型未配置/失败时降级为元数据摘要并标注来源。
+        固定 5 章节模板（项目概况 / 工作流程 / 主要功能 / 技术与运行方式 / 主要限制与注意事项），
+        章节标题由服务端生成，「项目概况」内含服务端生成的元数据行；
+        模型未配置/失败时按同一模板降级为元数据摘要并标注来源。
         服务端按 owner/repo 缓存 60s，总结缓存 24h；`refresh=true` 只跳过元数据缓存，总结沿用缓存。
         分支数读取失败时其余字段正常返回，`branches.count` 为 null 并给出 `branches.note`。
       operationId: getRepoOverview
@@ -1077,7 +1079,7 @@ components:
         summary:
           type: string
           nullable: true
-          description: 项目总结（180–320 字，2–4 段，段落用 \n 分隔；降级为元数据摘要）
+          description: 项目总结：固定 5 章节（## 项目概况 / ## 工作流程 / ## 主要功能 / ## 技术与运行方式 / ## 主要限制与注意事项），「项目概况」内含服务端生成的元数据行；章节间空行分隔
         summary_source:
           type: string
           nullable: true

@@ -1,7 +1,7 @@
-import { api, ApiError } from "./api.js?v=20261213-6";
-import { initTheme } from "./theme.js?v=20261213-6";
-import { TaskStreamManager } from "./stream.js?v=20261213-6";
-import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-6";
+import { api, ApiError } from "./api.js?v=20261213-7";
+import { initTheme } from "./theme.js?v=20261213-7";
+import { TaskStreamManager } from "./stream.js?v=20261213-7";
+import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-7";
 import {
   formatTime,
   normalizeTask,
@@ -10,7 +10,7 @@ import {
   renderInputCard,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-6";
+} from "./render.js?v=20261213-7";
 
 const state = {
   sessions: [],

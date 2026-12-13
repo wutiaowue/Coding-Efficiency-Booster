@@ -323,76 +323,41 @@ class RepoOverviewService:
                             sections[key] = cleaned
             if not tagline or not sections:
                 raise SummaryLlmError("模型未返回完整的定位或章节内容")
-            summary = self._renderTemplate(sections, overview)
+            summary = self._renderTemplate(sections)
             return tagline, summary, "llm", None
         except Exception as exc:  # noqa: BLE001 - 统一降级为元数据摘要
-            # TODO:DEGRADED: 模型未配置/调用失败/返回不完整时，按仓库元数据生成中文摘要并标注来源
+            # TODO:DEGRADED: 模型未配置/调用失败/返回不完整时，按模板输出降级提示并标注来源
             logger.warning(
                 "项目总结生成失败 repo=%s reason=%s",
                 overview.get("full_name"),
                 type(exc).__name__,
             )
             tagline, summary = self._metadataSummary(overview)
-            note = "项目总结生成失败（模型不可用或未配置），已按仓库元数据展示"
+            note = "项目总结生成失败（模型不可用或未配置），仓库核心字段见卡片上方信息"
             return tagline, summary, "metadata", note
 
     @staticmethod
-    def _renderTemplate(sections: dict[str, str], overview: dict) -> str:
-        """按固定模板渲染总结：章节标题由服务端生成，元数据行固定放在「项目概况」内。"""
+    def _renderTemplate(sections: dict[str, str]) -> str:
+        """按固定模板渲染总结：章节标题由服务端生成，模型只填正文，不重复展示元数据。"""
         blocks: list[str] = []
         for key in SECTION_KEYS:
-            body = (sections.get(key) or "").strip()
-            if key == "overview":
-                # 元数据行由服务端确定生成，保证总结必定包含核心元数据
-                metadataLine = RepoOverviewService._metadataLine(overview)
-                body = "\n".join(part for part in (body, metadataLine) if part)
-            if not body:
-                body = "未获取到该章节信息。"
+            body = (sections.get(key) or "").strip() or "未获取到该章节信息。"
             blocks.append(f"## {SECTION_TITLES[key]}\n{body}")
         summary = "\n\n".join(blocks)
         return summary if len(summary) <= SUMMARY_LIMIT else summary[:SUMMARY_LIMIT] + "…"
 
     @staticmethod
-    def _metadataLine(overview: dict) -> str:
-        """总结首行的元数据摘要；由服务端生成，保证总结必定包含元数据。"""
-        parts: list[str] = []
-        if overview.get("language"):
-            parts.append(f"主语言 {overview['language']}")
-        licenseInfo = overview.get("license") or {}
-        licenseText = licenseInfo.get("spdx_id") or licenseInfo.get("name")
-        if licenseText:
-            parts.append(f"开源协议 {licenseText}")
-        stars = overview.get("stars")
-        if isinstance(stars, int):
-            parts.append(f"星标 {stars:,}")
-        forks = overview.get("forks")
-        if isinstance(forks, int):
-            parts.append(f"Fork {forks:,}")
-        updatedAt = str(overview.get("updated_at") or "")[:10]
-        if updatedAt:
-            parts.append(f"最后更新 {updatedAt}")
-        return " · ".join(parts)
-
-    @staticmethod
     def _metadataSummary(overview: dict) -> tuple[str, str]:
         language = overview.get("language") or "开源"
         stars = overview.get("stars")
-        topics = [str(item) for item in (overview.get("topics") or [])][:3]
         taglineParts = [f"{language} 语言开源仓库"]
         if isinstance(stars, int):
             taglineParts.append(f"星标 {stars:,}")
         tagline = "，".join(taglineParts) + "。"
 
-        detail = [
-            f"该仓库暂无模型生成的项目总结。已知信息：主语言 {overview.get('language') or '未知'}，"
-            f"星标 {int(overview.get('stars') or 0):,}，Fork {int(overview.get('forks') or 0):,}，"
-            f"开放 Issue {int(overview.get('open_issues') or 0):,}，"
-            f"默认分支 {((overview.get('branches') or {}).get('default_branch')) or '未知'}。"
-        ]
-        if topics:
-            detail.append("主要话题：" + "、".join(topics) + "。")
+        # 元数据已由卡片字段单独展示，降级文案不再重复罗列
         summary = RepoOverviewService._renderTemplate(
-            {"overview": "\n".join(detail)}, overview
+            {"overview": "项目总结暂不可用（模型未配置或调用失败），仓库核心字段见卡片上方信息。"}
         )
         return tagline, summary
 

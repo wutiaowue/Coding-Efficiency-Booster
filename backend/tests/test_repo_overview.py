@@ -254,12 +254,11 @@ def test_attach_summary_uses_model(monkeypatch):
     assert data["description"] == "面向初学者的 GitHub 示例仓库。"
     assert data["description_source"] == "llm"
     assert data["summary"].startswith("## 项目概况\n")
-    # 五个章节标题齐全且顺序固定，元数据行落在「项目概况」章节内
-    assert data["summary"].index("主语言 Python · 开源协议 MIT · 星标 4,067 · Fork 7,992 · 最后更新 2026-12-12") < data["summary"].index(
-        "## 工作流程"
-    )
+    # 五个章节标题齐全且顺序固定；元数据由卡片字段展示，总结正文不再重复
     for title in repo_overview.SECTION_TITLES.values():
         assert f"## {title}" in data["summary"]
+    assert data["summary"].index("## 项目概况") < data["summary"].index("## 工作流程")
+    assert "主语言 Python" not in data["summary"]
     assert "这是一个用于演示 GitHub 基础操作的仓库" in data["summary"]
     assert data["summary_source"] == "llm"
     assert data["note"] is None
@@ -283,12 +282,13 @@ def test_attach_summary_degrades_to_metadata(monkeypatch):
 
     assert data["summary_source"] == "metadata"
     assert data["description_source"] == "metadata"
-    assert data["note"] == "项目总结生成失败（模型不可用或未配置），已按仓库元数据展示"
+    assert data["note"] == "项目总结生成失败（模型不可用或未配置），仓库核心字段见卡片上方信息"
     assert "Python" in data["description"]
-    assert "主语言 Python" in data["summary"]
+    assert "项目总结暂不可用" in data["summary"]
     assert "## 项目概况" in data["summary"]
-    # 降级时缺失章节如实标注，不编造内容
+    # 降级时缺失章节如实标注，不编造内容，也不重复展示元数据
     assert "未获取到该章节信息。" in data["summary"]
+    assert "主语言 Python" not in data["summary"]
     assert data["summary"] != "My first repository on GitHub!"
 
 
@@ -418,8 +418,9 @@ def test_api_overview_summary_degrades_when_model_fails(client, monkeypatch):
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["summary_source"] == "metadata"
-    assert data["note"] == "项目总结生成失败（模型不可用或未配置），已按仓库元数据展示"
-    assert "主语言 Python" in data["summary"]
+    assert data["note"] == "项目总结生成失败（模型不可用或未配置），仓库核心字段见卡片上方信息"
+    assert "项目总结暂不可用" in data["summary"]
+    assert "主语言 Python" not in data["summary"]
 
 
 def test_api_overview_invalid_url(client):

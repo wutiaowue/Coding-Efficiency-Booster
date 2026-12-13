@@ -21,7 +21,6 @@ const READY_DATA = {
   summary: [
     "## 项目概况",
     "这是一个用于练习 GitHub 基础操作的示例仓库。",
-    "主语言 Python · 开源协议 MIT · 星标 4,067 · Fork 7,992 · 最后更新 2026-12-12",
     "## 工作流程",
     "按 README 提示创建分支、提交改动并合并。",
     "## 主要功能",
@@ -128,21 +127,23 @@ test("就绪态：summary 按模板章节渲染并标注来源", () => {
   assert.match(html, /repo-summary/);
   // `## 标题` 渲染为 h4，正文行渲染为 p
   assert.equal((html.match(/<h4>/g) || []).length, 5);
-  assert.equal((html.match(/<p>/g) || []).length, 6);
+  assert.equal((html.match(/<p>/g) || []).length, 5);
   assert.match(html, /<h4>项目概况<\/h4>/);
   assert.match(html, /<h4>主要限制与注意事项<\/h4>/);
   assert.doesNotMatch(html, /## 项目概况/);
+  // 元数据由卡片字段展示，不再出现在项目总结正文
+  assert.doesNotMatch(html, /主语言 Python · 开源协议 MIT/);
 
   const degraded = renderRepoOverviewCard({
     status: "ready",
     data: {
       ...READY_DATA,
-      summary: "元数据摘要内容。",
+      summary: "## 项目概况\n项目总结暂不可用。",
       summary_source: "metadata",
-      note: "项目总结生成失败（模型不可用或未配置），已按仓库元数据展示",
+      note: "项目总结生成失败（模型不可用或未配置），仓库核心字段见卡片上方信息",
     },
   });
-  assert.match(degraded, /元数据摘要/);
+  assert.match(degraded, /总结不可用/);
   assert.match(degraded, /项目总结生成失败/);
 });
 

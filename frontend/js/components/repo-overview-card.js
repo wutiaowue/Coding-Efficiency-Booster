@@ -9,7 +9,7 @@
  * 详见 docs/design/05.仓库概况卡片组件说明.md。
  */
 
-import { escapeHtml, formatCount, formatRepoTime, formatTime } from "../utils/format.js?v=20261213-6";
+import { escapeHtml, formatCount, formatRepoTime, formatTime } from "../utils/format.js?v=20261213-7";
 
 /** 可配置展示字段；新增字段只需在此登记并在渲染中读取。 */
 export const REPO_CARD_FIELDS = [
@@ -121,7 +121,7 @@ function renderReady(props) {
     data.summary_source === "llm"
       ? '<span class="repo-tag">AI 项目总结</span>'
       : data.summary_source === "metadata"
-        ? '<span class="repo-tag warn">元数据摘要</span>'
+        ? '<span class="repo-tag warn">总结不可用</span>'
         : "";
 
   const tags = [

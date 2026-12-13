@@ -1,13 +1,16 @@
-import { api, ApiError, streamAiChat } from "./api.js?v=20261213-17";
-import { initTheme } from "./theme.js?v=20261213-17";
-import { TaskStreamManager } from "./stream.js?v=20261213-17";
-import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-17";
-import { renderMarkdown } from "./utils/markdown.js?v=20261213-17";
+import { api, ApiError, streamAiChat } from "./api.js?v=20261213-18";
+import { initTheme } from "./theme.js?v=20261213-18";
+import { TaskStreamManager } from "./stream.js?v=20261213-18";
+import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-18";
+import { renderMarkdown } from "./utils/markdown.js?v=20261213-18";
 import {
+  AI_PANEL_DEFAULT_WIDTH,
+  AI_PANEL_STORAGE_KEY,
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_STORAGE_KEY,
+  clampAiPanelWidth,
   clampSidebarWidth,
-} from "./utils/layout.js?v=20261213-17";
+} from "./utils/layout.js?v=20261213-18";
 import {
   escapeHtml,
   formatTime,
@@ -18,7 +21,7 @@ import {
   renderProjectHistory,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-17";
+} from "./render.js?v=20261213-18";
 
 const state = {
   sessions: [],
@@ -245,6 +248,90 @@ function initSidebarResize() {
   });
 }
 
+/* ---------------- AI 面板宽度拖拽 ---------------- */
+
+function applyAiPanelWidth(width) {
+  document
+    .querySelector(".app-shell")
+    ?.style.setProperty("--ai-panel-width", `${width}px`);
+}
+
+function initAiPanelResize() {
+  const handle = document.getElementById("aiResizer");
+  if (!handle) return;
+  const stored = Number(localStorage.getItem(AI_PANEL_STORAGE_KEY));
+  const hasStored = Number.isFinite(stored) && stored > 0;
+  let currentWidth = clampAiPanelWidth(
+    hasStored ? stored : AI_PANEL_DEFAULT_WIDTH,
+    window.innerWidth,
+  );
+  if (hasStored) applyAiPanelWidth(currentWidth);
+
+  let dragging = false;
+  let startX = 0;
+  let startWidth = currentWidth;
+
+  const persist = () => localStorage.setItem(AI_PANEL_STORAGE_KEY, String(currentWidth));
+  const onMove = (event) => {
+    if (!dragging) return;
+    // 向左拖拽增宽，向右拖拽收窄
+    currentWidth = clampAiPanelWidth(
+      startWidth + startX - event.clientX,
+      window.innerWidth,
+    );
+    applyAiPanelWidth(currentWidth);
+  };
+  const stopDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove("dragging");
+    document.body.classList.remove("ai-panel-resizing");
+    handle.removeEventListener("pointermove", onMove);
+    handle.removeEventListener("pointerup", stopDrag);
+    handle.removeEventListener("pointercancel", stopDrag);
+    persist();
+  };
+
+  handle.addEventListener("pointerdown", (event) => {
+    if (window.matchMedia("(max-width: 900px)").matches) return;
+    event.preventDefault();
+    dragging = true;
+    startX = event.clientX;
+    startWidth = currentWidth;
+    handle.classList.add("dragging");
+    document.body.classList.add("ai-panel-resizing");
+    handle.setPointerCapture?.(event.pointerId);
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", stopDrag);
+    handle.addEventListener("pointercancel", stopDrag);
+  });
+
+  handle.addEventListener("dblclick", () => {
+    currentWidth = AI_PANEL_DEFAULT_WIDTH;
+    applyAiPanelWidth(currentWidth);
+    persist();
+  });
+
+  handle.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    currentWidth = clampAiPanelWidth(
+      currentWidth + (event.key === "ArrowLeft" ? 16 : -16),
+      window.innerWidth,
+    );
+    applyAiPanelWidth(currentWidth);
+    persist();
+  });
+
+  window.addEventListener("resize", () => {
+    const clamped = clampAiPanelWidth(currentWidth, window.innerWidth);
+    if (clamped !== currentWidth) {
+      currentWidth = clamped;
+      applyAiPanelWidth(currentWidth);
+    }
+  });
+}
+
 /* ---------------- 渲染 ---------------- */
 
 function renderSidebar() {
@@ -417,6 +504,8 @@ function setAiOpen(open) {
   if (!panel) return;
   panel.classList.toggle("open", open);
   panel.setAttribute("aria-hidden", open ? "false" : "true");
+  // 展开时为主体内容预留同宽空间，避免遮挡
+  document.querySelector(".app-shell")?.classList.toggle("ai-layout-open", open);
   const opener = document.getElementById("aiOpenBtn");
   if (opener) opener.classList.toggle("active", open);
   if (open) {
@@ -2127,6 +2216,7 @@ async function pollRunningTasks() {
 async function bootstrap() {
   initTheme();
   initSidebarResize();
+  initAiPanelResize();
   initProjectCard();
   bindEvents();
   setView("workbench");

@@ -7,9 +7,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  AI_PANEL_DEFAULT_WIDTH,
+  AI_PANEL_MAX_WIDTH,
+  AI_PANEL_MIN_WIDTH,
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
+  clampAiPanelWidth,
   clampSidebarWidth,
 } from "../js/utils/layout.js";
 
@@ -40,4 +44,22 @@ test("视口限制：不超过视口一半且不低于最小值", () => {
 
 test("取整：小数宽度四舍五入", () => {
   assert.equal(clampSidebarWidth(300.6), 301);
+});
+
+test("AI 面板：默认值与非法输入", () => {
+  assert.equal(clampAiPanelWidth(undefined), AI_PANEL_DEFAULT_WIDTH);
+  assert.equal(clampAiPanelWidth("abc"), AI_PANEL_DEFAULT_WIDTH);
+  assert.equal(clampAiPanelWidth(0), AI_PANEL_DEFAULT_WIDTH);
+});
+
+test("AI 面板：最大最小宽度约束", () => {
+  assert.equal(clampAiPanelWidth(100), AI_PANEL_MIN_WIDTH);
+  assert.equal(clampAiPanelWidth(1000), AI_PANEL_MAX_WIDTH);
+});
+
+test("AI 面板：不超过视口 70%", () => {
+  assert.equal(clampAiPanelWidth(700, 800), 560);
+  assert.equal(clampAiPanelWidth(700, 600), 420);
+  // 视口极窄时仍保证最小宽度
+  assert.equal(clampAiPanelWidth(700, 400), AI_PANEL_MIN_WIDTH);
 });

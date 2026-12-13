@@ -144,7 +144,15 @@ button, summary, [role="button"] { -webkit-tap-highlight-color: transparent; }
   height: 100vh;
   overflow: hidden;
   animation: shell-settle 260ms ease-out both;
+  /* AI 面板展开时为右侧预留同宽空间，避免遮挡主体内容 */
+  transition: padding-right 240ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
+.app-shell.ai-layout-open {
+  padding-right: var(--ai-panel-width, 420px);
+}
+body.ai-panel-resizing .app-shell { transition: none; }
+/* 面板占用空间后主体变窄，项目展示改为纵向排布避免两栏被挤压 */
+.app-shell.ai-layout-open .projects-layout { grid-template-columns: 1fr; }
 
 @keyframes shell-settle {
   from { opacity: 0.35; transform: translateY(4px); }
@@ -1124,14 +1132,47 @@ body.sidebar-resizing * {
   z-index: 60;
   display: flex;
   flex-direction: column;
-  width: 420px;
-  max-width: 94vw;
+  width: min(var(--ai-panel-width, 420px), 94vw);
   background: var(--surface);
   border-left: 1px solid var(--line);
   box-shadow: -18px 0 48px rgba(0, 0, 0, 0.28);
   transform: translateX(105%);
   visibility: hidden;
   transition: transform 240ms cubic-bezier(0.22, 0.61, 0.36, 1), visibility 0s linear 240ms;
+}
+
+.ai-resizer {
+  position: absolute;
+  top: 0;
+  left: -3px;
+  bottom: 0;
+  width: 9px;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+  display: flex;
+  justify-content: center;
+}
+.ai-resizer::after {
+  content: "";
+  width: 2px;
+  height: 100%;
+  background: transparent;
+  transition: background var(--transition), box-shadow var(--transition);
+}
+.ai-resizer:hover::after,
+.ai-resizer:focus-visible::after,
+.ai-resizer.dragging::after {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+body.ai-panel-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+body.ai-panel-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 .ai-panel.open {
   transform: translateX(0);
@@ -2164,6 +2205,9 @@ pre.code.small { max-height: 230px; font-size: 11px; }
   .projects-layout { grid-template-columns: 1fr; }
   .projects-history-list { max-height: 280px; }
   .ai-panel { width: 380px; }
+  /* 小屏改为浮层，避免主体被压缩到不可用 */
+  .app-shell.ai-layout-open { padding-right: 0; }
+  .ai-resizer { display: none; }
 }
 
 @media (max-width: 760px) {

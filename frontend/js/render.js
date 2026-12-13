@@ -587,29 +587,26 @@ function renderRecommendCard(item) {
     .join("");
   const score = Math.max(0, Math.min(99, Number(item.match_score) || 0));
   const intro = String(item.intro || "").trim() || "开源项目推荐。";
-  // 整卡点击打开中文概要弹窗；跳转仓库只能通过「打开项目」按钮，避免误跳转
+  // 项目名称可点击：直接跳转 GitHub 原项目页（与原「打开项目」按钮目标一致）
+  const nameHtml = href
+    ? `<a class="recommend-name recommend-name-link" href="${escapeHtml(href)}" target="_blank" rel="noreferrer" data-action="open-recommend-link" title="打开 ${escapeHtml(item.full_name)} 的 GitHub 页面">${escapeHtml(item.full_name)}</a>`
+    : `<span class="recommend-name">${escapeHtml(item.full_name)}</span>`;
+  // 整卡点击（名称以外区域）打开中文说明弹窗
   return `
     <article class="recommend-card" role="button" tabindex="0"
       data-action="open-recommend-preview"
       data-repo="${escapeHtml(href || item.full_name || "")}"
       data-name="${escapeHtml(item.full_name)}"
       data-score="${score}"
-      aria-label="查看 ${escapeHtml(item.full_name)} 的中文概要">
+      aria-label="查看 ${escapeHtml(item.full_name)} 的中文简介">
       <span class="recommend-card-head">
-        <span class="recommend-name">${escapeHtml(item.full_name)}</span>
+        ${nameHtml}
         <span class="recommend-score">匹配 ${score}%</span>
       </span>
       <span class="recommend-desc">${escapeHtml(intro)}</span>
       <span class="recommend-tags">${tags || '<span class="recommend-tag">未标注技术栈</span>'}</span>
       <span class="recommend-reason">${escapeHtml(item.match_reason || "技术方向与历史项目相近")}</span>
-      <span class="recommend-foot">
-        <span>★ ${formatCount(item.stars)}</span>
-        ${
-          href
-            ? `<a class="btn btn-small recommend-open" href="${escapeHtml(href)}" target="_blank" rel="noreferrer" data-action="open-recommend-link">打开项目</a>`
-            : ""
-        }
-      </span>
+      <span class="recommend-foot"><span>★ ${formatCount(item.stars)}</span></span>
     </article>`;
 }
 

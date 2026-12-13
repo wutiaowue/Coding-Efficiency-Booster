@@ -1175,12 +1175,16 @@ body.sidebar-resizing * {
   font-size: 9.5px;
   color: var(--faint);
 }
-.recommend-open {
-  flex: 0 0 auto;
-  font-family: inherit;
-  font-size: 10.5px;
-  padding: 3px 10px;
+/* 项目名称即跳转入口：保留原样式，仅加指针与悬停下划线提示可点击 */
+.recommend-name-link {
+  color: inherit;
   text-decoration: none;
+  cursor: pointer;
+}
+.recommend-name-link:hover,
+.recommend-name-link:focus-visible {
+  color: var(--accent-strong);
+  text-decoration: underline;
 }
 .modal-card.recommend-modal { width: min(720px, 100%); }
 .recommend-card.is-skeleton {

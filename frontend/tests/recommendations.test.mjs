@@ -54,7 +54,7 @@ test("空态：无历史与无匹配给出不同提示", () => {
 test("卡片：名称、中文简介、技术栈标签、匹配度与匹配说明完整", () => {
   const html = renderRecommendations([makeItem()]);
   assert.equal(countCards(html), 1);
-  assert.ok(html.includes('class="recommend-name">owner/repo<'));
+  assert.ok(html.includes(">owner/repo</a>"));
   assert.ok(html.includes("Python 开源项目，方向：mcp、agent"));
   assert.ok(html.includes("匹配 77%"));
   assert.ok(html.includes("主语言 Python 与历史项目一致"));
@@ -64,20 +64,23 @@ test("卡片：名称、中文简介、技术栈标签、匹配度与匹配说�
   assert.ok(html.includes("1,234"));
 });
 
-test("整卡点击查看概要，跳转仓库只由「打开项目」按钮触发", () => {
+test("项目名称即跳转入口：是 GitHub 外链链接，移除「打开项目」按钮", () => {
   const html = renderRecommendations([makeItem()]);
-  // 卡片本体不再是链接，只承载概要弹窗动作
+  // 名称渲染为可点击链接，跳转目标与参数和原按钮一致
+  assert.ok(
+    html.includes(
+      '<a class="recommend-name recommend-name-link" href="https://github.com/owner/repo" target="_blank" rel="noreferrer" data-action="open-recommend-link"',
+    ),
+  );
+  assert.ok(html.includes(">owner/repo</a>"));
+  // 原「打开项目」按钮已移除，且跳转入口只有名称链接一处
+  assert.ok(!html.includes(">打开项目<"));
+  assert.ok(!html.includes("recommend-open"));
+  assert.equal((html.match(/data-action="open-recommend-link"/g) || []).length, 1);
+  // 整卡仍承载中文简介弹窗动作
   assert.ok(html.includes('role="button"'));
   assert.ok(html.includes('data-action="open-recommend-preview"'));
-  assert.ok(html.includes('data-repo="https://github.com/owner/repo"'));
-  assert.ok(html.includes('aria-label="查看 owner/repo 的中文概要"'));
-  assert.ok(!html.includes("recommend-card-link"));
-  // 唯一的跳转入口是「打开项目」按钮
-  assert.equal((html.match(/data-action="open-recommend-link"/g) || []).length, 1);
-  assert.ok(html.includes(">打开项目<"));
-  assert.ok(html.includes('href="https://github.com/owner/repo"'));
-  assert.ok(html.includes('target="_blank"'));
-  assert.ok(html.includes('rel="noreferrer"'));
+  assert.ok(html.includes('aria-label="查看 owner/repo 的中文简介"'));
 });
 
 test("最多展示 6 条推荐", () => {
@@ -89,11 +92,12 @@ test("最多展示 6 条推荐", () => {
   assert.ok(!html.includes("owner/repo6"));
 });
 
-test("非法链接不写入 href，也不渲染打开项目按钮", () => {
+test("非法链接不生成可点击名称，也不渲染跳转入口", () => {
   const fallback = renderRecommendations([
     makeItem({ repo_url: "javascript:alert(1)" }),
   ]);
   assert.ok(!fallback.includes("javascript:alert(1)"));
+  // 回退到按 full_name 拼装的合法 GitHub 地址
   assert.ok(fallback.includes('href="https://github.com/owner/repo"'));
 
   const unsafe = renderRecommendations([
@@ -102,6 +106,8 @@ test("非法链接不写入 href，也不渲染打开项目按钮", () => {
   assert.ok(!unsafe.includes("<img src=x"));
   assert.ok(!unsafe.includes("open-recommend-link"));
   assert.ok(!unsafe.includes("<a "));
+  // 名称仍以纯文本展示
+  assert.ok(unsafe.includes('class="recommend-name"'));
 });
 
 test("卡片文本做 HTML 转义，避免注入", () => {

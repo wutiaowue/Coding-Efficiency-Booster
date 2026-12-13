@@ -23,7 +23,7 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-26";
+} from "./render.js?v=20261213-30";
 
 const state = {
   sessions: [],
@@ -2323,7 +2323,7 @@ function bindEvents() {
       if (selectingInside) return;
       await openRecommendPreview(target);
     } else if (action === "open-recommend-link") {
-      // 「打开项目」按钮自身完成跳转，不再触发概要弹窗
+      // 项目名称链接自身完成跳转，不再触发中文简介弹窗
       event.stopPropagation();
     } else if (action === "close-recommend-preview") {
       closeRecommendPreview();
@@ -2460,6 +2460,8 @@ function bindEvents() {
       selectSession(item.dataset.id);
       return;
     }
+    // 项目名称本身就是跳转链接：保留浏览器原生回车跳转，不触发概要弹窗
+    if (event.target.closest?.(".recommend-name-link")) return;
     const recommendCard = event.target.closest?.(
       '.recommend-card[data-action="open-recommend-preview"]',
     );

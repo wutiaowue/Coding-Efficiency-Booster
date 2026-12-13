@@ -9,7 +9,7 @@
  * 详见 docs/design/05.仓库概况卡片组件说明.md。
  */
 
-import { escapeHtml, formatCount, formatRepoTime, formatTime } from "../utils/format.js?v=20261213-11";
+import { escapeHtml, formatCount, formatRepoTime, formatTime } from "../utils/format.js?v=20261213-14";
 
 /** 可配置展示字段；新增字段只需在此登记并在渲染中读取。 */
 export const REPO_CARD_FIELDS = [

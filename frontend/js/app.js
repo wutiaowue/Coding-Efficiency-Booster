@@ -1,7 +1,7 @@
-import { api, ApiError, streamAiChat } from "./api.js?v=20261213-12";
-import { initTheme } from "./theme.js?v=20261213-12";
-import { TaskStreamManager } from "./stream.js?v=20261213-12";
-import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-12";
+import { api, ApiError, streamAiChat } from "./api.js?v=20261213-14";
+import { initTheme } from "./theme.js?v=20261213-14";
+import { TaskStreamManager } from "./stream.js?v=20261213-14";
+import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-14";
 import {
   escapeHtml,
   formatTime,
@@ -12,7 +12,7 @@ import {
   renderProjectHistory,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-12";
+} from "./render.js?v=20261213-14";
 
 const state = {
   sessions: [],
@@ -704,26 +704,6 @@ function renderAiQuotes() {
       .join("")}`;
 }
 
-function insertQuoteIntoAiInput(text) {
-  const input = document.getElementById("aiInput");
-  if (!input) return;
-  const quoted = text
-    .split(/\r?\n/)
-    .map((line) => `> ${line}`)
-    .join("\n");
-  const start = input.selectionStart ?? input.value.length;
-  const end = input.selectionEnd ?? input.value.length;
-  const prefix = input.value.slice(0, start);
-  const suffix = input.value.slice(end);
-  const block = `${prefix && !prefix.endsWith("\n") ? "\n" : ""}${quoted}\n\n`;
-  input.value = `${prefix}${block}${suffix}`;
-  const cursor = (prefix + block).length;
-  input.selectionStart = cursor;
-  input.selectionEnd = cursor;
-  input.focus();
-  autosizeAiInput();
-}
-
 /** 在项目展示页拖拽选中文字后自动引用，并用 CSS Highlight 标记范围。 */
 function handleAiSelection() {
   const ai = state.ai;
@@ -745,7 +725,6 @@ function handleAiSelection() {
   ai.quotes.push({ text, range });
   addAiHighlight(range);
   renderAiQuotes();
-  insertQuoteIntoAiInput(text);
 }
 
 function fileExtension(name) {

@@ -476,3 +476,77 @@ def test_attach_about_degrades_to_metadata(monkeypatch):
     assert data["summary"] is None
     assert data["note"]
     assert "Python 语言开源仓库" in data["description"]
+
+def test_attach_abouts_batch_translates_and_caches(monkeypatch):
+    import asyncio
+
+    calls: list[str] = []
+    installGithub(monkeypatch, calls)
+    summary = FakeSummary(
+        {
+            "items": [
+                {"full_name": "octocat/Hello-World", "about": "面向初学者的 GitHub 示例仓库。"},
+                {"full_name": "pallets/flask", "about": "轻量级 Python Web 框架。"},
+            ]
+        }
+    )
+    service = makeService(summary)
+    items = [
+        {
+            "full_name": "octocat/Hello-World",
+            "language": "Python",
+            "topics": [],
+            "stars": 1,
+            "description": "My first repository on GitHub",
+        },
+        {
+            "full_name": "pallets/flask",
+            "language": "Python",
+            "topics": [],
+            "stars": 2,
+            "description": "The Python micro framework",
+        },
+    ]
+
+    out = asyncio.run(service.attachAbouts(items))
+    assert [entry["description"] for entry in out] == [
+        "面向初学者的 GitHub 示例仓库。",
+        "轻量级 Python Web 框架。",
+    ]
+    assert all(entry["description_source"] == "llm" for entry in out)
+    assert summary.calls == 1
+
+    # 再次调用命中 24h 缓存，不再请求模型
+    again = asyncio.run(service.attachAbouts(items))
+    assert summary.calls == 1
+    assert again[0]["description"] == out[0]["description"]
+
+
+def test_attach_abouts_reuses_chinese_about_and_falls_back(monkeypatch):
+    import asyncio
+
+    calls: list[str] = []
+    installGithub(monkeypatch, calls)
+    service = makeService(FakeSummary({"items": []}))
+    items = [
+        {
+            "full_name": "owner/cn",
+            "language": "Python",
+            "topics": [],
+            "stars": 10,
+            "description": "一个中文的仓库简介",
+        },
+        {
+            "full_name": "owner/en",
+            "language": "Python",
+            "topics": ["demo"],
+            "stars": 20,
+            "description": "An English about",
+        },
+    ]
+
+    out = asyncio.run(service.attachAbouts(items))
+    assert out[0]["description"] == "一个中文的仓库简介"
+    assert out[0]["description_source"] == "github"
+    assert out[1]["description_source"] == "metadata"
+    assert "Python 语言开源仓库" in out[1]["description"]

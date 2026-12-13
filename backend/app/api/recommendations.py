@@ -23,4 +23,23 @@ async def listRecommendations(
 ) -> dict:
     runtime = getRuntime(request)
     data = await asyncio.to_thread(runtime.recommendation.recommend, limit, refresh)
+    items = data.get("items") or []
+    if items:
+        # 卡片简介统一为仓库 About 的简体中文版：命中缓存或已是中文时直接复用，其余一次批量改写
+        abouts = await runtime.repoOverview.attachAbouts(
+            [
+                {
+                    "full_name": item.get("full_name"),
+                    "language": item.get("language"),
+                    "topics": item.get("topics") or [],
+                    "stars": item.get("stars"),
+                    "description": item.get("description"),
+                }
+                for item in items
+            ]
+        )
+        for item, about in zip(items, abouts):
+            text = str(about.get("description") or "").strip()
+            if text:
+                item["intro"] = text
     return envelope(data)

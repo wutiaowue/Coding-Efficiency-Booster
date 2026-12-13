@@ -71,6 +71,17 @@ ABOUT_SYSTEM_PROMPT = (
     '只输出 JSON：{"about": "简体中文介绍"}。'
 )
 
+# 推荐列表一次生成 6 条中文 About：一次批量调用，避免逐卡请求模型
+ABOUT_BATCH_SYSTEM_PROMPT = (
+    "你是开源项目编辑。为给定的多个仓库各写一句简体中文介绍，要求："
+    "每句不超过 60 字；说明项目是什么、解决什么问题或适用场景；"
+    "保留仓库名与关键专有名词；不要营销话术、不要表情符号、不要 Markdown；"
+    "逐条输出，不要合并或遗漏。"
+    '只输出 JSON：{"items": [{"full_name": "owner/repo", "about": "简体中文介绍"}]}。'
+)
+
+CJK_PATTERN = re.compile(r"[\u4e00-\u9fff]")
+
 # 支持 `https://github.com/owner/repo`、`github.com/owner/repo`、`owner/repo`，允许 `.git` 与结尾斜杠
 URL_PATTERN = re.compile(
     r"^(?:https?://)?(?:www\.)?github\.com/(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+?)(?:\.git)?/?$",
@@ -325,6 +336,89 @@ class RepoOverviewService:
             }
         self._storeAbout(cacheKey, entry)
         return {**overview, **entry}
+
+    async def attachAbouts(self, items: list[dict]) -> list[dict]:
+        """批量补充推荐卡片的简体中文 About：命中缓存或已是中文时直接复用，其余一次批量改写。
+
+        返回与入参同序的 [{description, description_source, note}]；模型失败时按元数据降级。
+        """
+        results: list[dict | None] = [None] * len(items)
+        pending: list[tuple[int, dict]] = []
+        for index, item in enumerate(items):
+            cacheKey = str(item.get("full_name") or "").lower()
+            cached = self._getCachedAbout(cacheKey)
+            if cached is not None:
+                results[index] = cached
+                continue
+            about = str(item.get("description") or "").strip()
+            if about and CJK_PATTERN.search(about):
+                # GitHub About 已经是中文：直接作为简体中文简介使用
+                entry = {"description": about, "description_source": "github", "note": None}
+                self._storeAbout(cacheKey, entry)
+                results[index] = entry
+                continue
+            pending.append((index, item))
+
+        if pending:
+            translated = await self._translateAbouts([item for _, item in pending])
+            for (index, item), entry in zip(pending, translated):
+                self._storeAbout(str(item.get("full_name") or "").lower(), entry)
+                results[index] = entry
+
+        return [entry or self._fallbackAbout(item) for item, entry in zip(items, results)]
+
+    async def _translateAbouts(self, items: list[dict]) -> list[dict]:
+        try:
+            payload = await self._summaryClient.completeJson(
+                ABOUT_BATCH_SYSTEM_PROMPT,
+                json.dumps(
+                    [
+                        {
+                            "full_name": item.get("full_name"),
+                            "language": item.get("language"),
+                            "topics": item.get("topics") or [],
+                            "stars": item.get("stars"),
+                            "about": item.get("description"),
+                        }
+                        for item in items
+                    ],
+                    ensure_ascii=False,
+                ),
+                maxTokens=200 + 120 * len(items),
+                temperature=0.3,
+            )
+            mapped: dict[str, str] = {}
+            entries = (payload or {}).get("items")
+            if isinstance(entries, list):
+                for entry in entries:
+                    if not isinstance(entry, dict):
+                        continue
+                    name = str(entry.get("full_name") or "").strip().lower()
+                    text = _cleanTagline(str(entry.get("about") or ""))
+                    if name and text:
+                        mapped[name] = text
+            results: list[dict] = []
+            for item in items:
+                text = mapped.get(str(item.get("full_name") or "").lower())
+                if text:
+                    results.append(
+                        {"description": text, "description_source": "llm", "note": None}
+                    )
+                else:
+                    results.append(self._fallbackAbout(item))
+            return results
+        except Exception as exc:  # noqa: BLE001 - 统一降级为元数据简介
+            # TODO:DEGRADED: 模型未配置/调用失败时按元数据拼中文简介并标注来源
+            logger.warning("推荐中文简介批量生成失败 reason=%s", type(exc).__name__)
+            return [self._fallbackAbout(item) for item in items]
+
+    def _fallbackAbout(self, item: dict) -> dict:
+        tagline, _ = self._metadataSummary(item)
+        return {
+            "description": tagline,
+            "description_source": "metadata",
+            "note": "简体中文简介生成失败，已按仓库元数据展示",
+        }
 
     def _getCachedSummary(self, cacheKey: str) -> dict | None:
         with self._lock:

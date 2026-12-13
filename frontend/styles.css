@@ -1137,6 +1137,8 @@ body.sidebar-resizing * {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  /* 固定两行高度：简介长短不同时卡片间距与高度仍然对齐 */
+  min-height: 3.1em;
   font-size: 11.5px;
   line-height: 1.55;
   color: var(--muted);
@@ -1166,6 +1168,9 @@ body.sidebar-resizing * {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  /* 标签行数不同时把底栏推到底部，保证所有卡片底栏对齐 */
+  margin-top: auto;
+  padding-top: 7px;
   font-family: var(--mono);
   font-size: 9.5px;
   color: var(--faint);

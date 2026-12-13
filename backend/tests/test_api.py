@@ -670,10 +670,23 @@ def test_recommendations_api(client, monkeypatch):
 
     monkeypatch.setattr(runtime.recommendation, "_fetchJson", fakeFetch)
 
+    async def fakeAbouts(items):
+        return [
+            {
+                "description": f"{item['full_name']} 的中文简介",
+                "description_source": "llm",
+                "note": None,
+            }
+            for item in items
+        ]
+
+    monkeypatch.setattr(runtime.repoOverview, "attachAbouts", fakeAbouts)
+
     response = client.get("/api/v1/recommendations?limit=6")
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["items"][0]["full_name"] == "owner/recommended"
+    assert data["items"][0]["intro"] == "owner/recommended 的中文简介"
     assert data["items"][0]["match_score"] >= 45
     assert data["items"][0]["repo_url"].startswith("https://github.com/")
     assert data["reason"] is None

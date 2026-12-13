@@ -1663,7 +1663,7 @@ components:
           nullable: true
         intro:
           type: string
-          description: 卡片展示的简体中文简述；GitHub About 已是中文时直接复用，否则按主语言与主题拼装
+          description: 卡片展示的简体中文版仓库 About；GitHub About 已是中文时直接复用，否则由模型批量改写，失败时按元数据降级
         language:
           type: string
           nullable: true

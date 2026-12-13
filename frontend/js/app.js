@@ -1,7 +1,8 @@
-import { api, ApiError, streamAiChat } from "./api.js?v=20261213-15";
-import { initTheme } from "./theme.js?v=20261213-15";
-import { TaskStreamManager } from "./stream.js?v=20261213-15";
-import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-15";
+import { api, ApiError, streamAiChat } from "./api.js?v=20261213-16";
+import { initTheme } from "./theme.js?v=20261213-16";
+import { TaskStreamManager } from "./stream.js?v=20261213-16";
+import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-16";
+import { renderMarkdown } from "./utils/markdown.js?v=20261213-16";
 import {
   escapeHtml,
   formatTime,
@@ -12,7 +13,7 @@ import {
   renderProjectHistory,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-15";
+} from "./render.js?v=20261213-16";
 
 const state = {
   sessions: [],
@@ -715,6 +716,11 @@ function renderAiMessage(message) {
     .join(" ");
   const body =
     message.content || (message.status === "error" ? "本次回复失败" : "");
+  // AI 回复按 Markdown 渲染；用户消息保持纯文本
+  const renderedBody =
+    message.role === "assistant"
+      ? `<div class="ai-md">${renderMarkdown(body)}</div>`
+      : escapeHtml(body);
   const errorLine =
     message.status === "error" && message.error
       ? `<div class="ai-msg-meta">${escapeHtml(message.error)}</div>`
@@ -727,7 +733,7 @@ function renderAiMessage(message) {
     <div class="ai-msg ${message.role}">
       ${quotes}
       ${files ? `<div class="ai-files">${files}</div>` : ""}
-      <div class="${bubbleClass}">${escapeHtml(body)}${typing}</div>
+      <div class="${bubbleClass}">${renderedBody}${typing}</div>
       ${errorLine}
       <div class="ai-msg-meta">${meta.join(" · ")}</div>
       ${retry}

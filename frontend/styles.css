@@ -1060,6 +1060,28 @@ button, summary, [role="button"] { -webkit-tap-highlight-color: transparent; }
   line-height: 1.6;
   word-break: break-word;
 }
+.repo-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--line-strong);
+}
+.repo-summary-head { display: flex; align-items: center; gap: 8px; }
+.repo-summary-title {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.repo-summary p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--ink);
+  word-break: break-word;
+}
 .repo-stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(86px, 1fr));

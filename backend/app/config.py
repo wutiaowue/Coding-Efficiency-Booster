@@ -70,10 +70,14 @@ class AppSettings(BaseSettings):
     github_api_timeout_sec: int = Field(default=15, ge=5, le=60)
     # 仓库概况服务端缓存（秒）；0 表示不缓存
     repo_overview_cache_ttl_sec: int = Field(default=60, ge=0, le=3600)
-    # 仓库中文简介缓存（秒），默认 24 小时：避免每次刷新都调用模型
+    # 项目总结（模型生成）缓存（秒），默认 24 小时：避免每次刷新都调用模型
     repo_overview_description_ttl_sec: int = Field(default=86400, ge=0, le=604800)
-    # 生成中文简介的模型调用超时（秒）
-    repo_overview_describe_timeout_sec: int = Field(default=20, ge=5, le=120)
+
+    # 硅基流动（OpenAI 兼容）：用于仓库「项目总结」，未配置则降级为元数据摘要
+    siliconflow_api_key: str = ""
+    siliconflow_base_url: str = "https://api.siliconflow.cn/v1"
+    siliconflow_model: str = "Qwen/Qwen2.5-7B-Instruct"
+    siliconflow_timeout_sec: int = Field(default=30, ge=5, le=120)
 
     @model_validator(mode="after")
     def checkTimeoutConsistency(self) -> "AppSettings":

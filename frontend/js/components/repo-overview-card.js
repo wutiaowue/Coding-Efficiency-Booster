@@ -9,11 +9,12 @@
  * 详见 docs/design/05.仓库概况卡片组件说明.md。
  */
 
-import { escapeHtml, formatCount, formatRepoTime, formatTime } from "../utils/format.js";
+import { escapeHtml, formatCount, formatRepoTime, formatTime } from "../utils/format.js?v=20261213-4";
 
 /** 可配置展示字段；新增字段只需在此登记并在渲染中读取。 */
 export const REPO_CARD_FIELDS = [
   "description",
+  "summary",
   "stars",
   "branches",
   "forks",
@@ -116,10 +117,10 @@ function renderReady(props) {
       : `${branches.approximate ? "≥" : ""}${formatCount(branches.count)}`;
   const licenseText = data.license?.spdx_id || data.license?.name || "未标注";
 
-  const descSourceTag =
-    data.description_source === "llm"
-      ? '<span class="repo-tag">AI 中文简介</span>'
-      : data.description_source === "metadata"
+  const summarySourceTag =
+    data.summary_source === "llm"
+      ? '<span class="repo-tag">AI 项目总结</span>'
+      : data.summary_source === "metadata"
         ? '<span class="repo-tag warn">元数据摘要</span>'
         : "";
 
@@ -129,10 +130,25 @@ function renderReady(props) {
       : "",
     has("license") ? `<span class="repo-tag">${escapeHtml(licenseText)}</span>` : "",
     data.archived ? '<span class="repo-tag warn">已归档</span>' : "",
-    has("description") ? descSourceTag : "",
   ]
     .filter(Boolean)
     .join("");
+
+  const summaryParagraphs = has("summary")
+    ? String(data.summary || "")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+    : [];
+  const summaryBlock = summaryParagraphs.length
+    ? `<div class="repo-summary">
+        <div class="repo-summary-head">
+          <span class="repo-summary-title">项目总结</span>
+          ${summarySourceTag}
+        </div>
+        ${summaryParagraphs.map((line) => `<p>${escapeHtml(line)}</p>`).join("")}
+      </div>`
+    : "";
 
   const statItems = [
     ["stars", "星标", formatCount(data.stars)],
@@ -150,9 +166,7 @@ function renderReady(props) {
   ].filter(([key]) => has(key));
 
   const notes = [
-    data.description_note
-      ? `<div class="repo-error-inline">${escapeHtml(data.description_note)}</div>`
-      : "",
+    data.note ? `<div class="repo-error-inline">${escapeHtml(data.note)}</div>` : "",
     branches.note ? `<div class="repo-error-inline">${escapeHtml(branches.note)}</div>` : "",
     props.error
       ? `<div class="repo-error-inline">最近一次刷新失败：${escapeHtml(props.error)}</div>`
@@ -168,6 +182,7 @@ function renderReady(props) {
       ${data.cached ? '<span class="repo-cached">服务端缓存</span>' : ""}
     </div>
     ${has("description") ? `<div class="repo-desc">${escapeHtml(data.description || "暂无中文简介")}</div>` : ""}
+    ${summaryBlock}
     ${statItems.length ? `<div class="repo-stats">${statItems
       .map(
         ([, label, value]) =>

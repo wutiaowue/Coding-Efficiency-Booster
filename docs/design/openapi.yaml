@@ -427,9 +427,10 @@ paths:
       tags: [Repos]
       summary: 公开仓库概况
       description: |
-        读取公开仓库核心概况（名称、中文简介、星标、分支数、主语言、协议、更新时间等）。
-        中文简介由模型基于仓库元数据生成，不照搬 GitHub About；模型不可用时降级为元数据摘要并标注来源。
-        服务端按 owner/repo 缓存 60s，简介缓存 24h；`refresh=true` 只跳过元数据缓存，简介沿用缓存。
+        读取公开仓库核心概况（名称、中文项目总结、星标、分支数、主语言、协议、更新时间等）。
+        项目总结由硅基流动（SiliconFlow）免费模型基于仓库元数据与 README 摘录生成，不照搬 About；
+        模型未配置/失败时降级为元数据摘要并标注来源。
+        服务端按 owner/repo 缓存 60s，总结缓存 24h；`refresh=true` 只跳过元数据缓存，总结沿用缓存。
         分支数读取失败时其余字段正常返回，`branches.count` 为 null 并给出 `branches.note`。
       operationId: getRepoOverview
       parameters:
@@ -1067,16 +1068,24 @@ components:
         description:
           type: string
           nullable: true
-          description: 中文项目简介（模型基于仓库元数据生成，1–2 句；降级为元数据摘要）
+          description: 一句话定位（模型生成 ≤40 字；降级为元数据摘要）
         description_source:
           type: string
           nullable: true
           enum: [llm, metadata]
           description: llm=模型生成；metadata=模型不可用时的元数据摘要
-        description_note:
+        summary:
           type: string
           nullable: true
-          description: 简介降级说明；正常为 null
+          description: 项目总结（180–320 字，2–4 段，段落用 \n 分隔；降级为元数据摘要）
+        summary_source:
+          type: string
+          nullable: true
+          enum: [llm, metadata]
+        note:
+          type: string
+          nullable: true
+          description: 项目总结降级说明；正常为 null
         stars:
           type: integer
         forks:

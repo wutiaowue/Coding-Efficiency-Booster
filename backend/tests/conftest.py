@@ -5,6 +5,8 @@ from pathlib import Path
 
 os.environ.setdefault("DEEPSEEK_API_KEY", "test-key")
 os.environ.setdefault("APP_HOST", "127.0.0.1")
+# 测试不调用真实摘要模型；需要时在用例中替换 SummaryClient.completeJson
+os.environ.setdefault("SILICONFLOW_API_KEY", "")
 # 测试使用独立工作目录，避免启动清理误删正在运行服务的工作副本
 os.environ.setdefault("WORKSPACE_ROOT", tempfile.mkdtemp(prefix="ca-test-workspaces-"))
 

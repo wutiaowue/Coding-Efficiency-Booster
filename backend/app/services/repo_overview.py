@@ -2,12 +2,14 @@
 
 数据源为 GitHub REST API：
 - `GET /repos/{owner}/{repo}` 取仓库元数据；
+- `GET /repos/{owner}/{repo}/readme` 取 README 摘要，作为项目总结的依据；
 - `GET /repos/{owner}/{repo}/branches?per_page=1` 取分支总数（读 Link 头末页页码，单次请求即可精确计数）。
+项目总结（一句话定位 + 多段总结）由硅基流动模型生成，未配置或失败时降级为元数据摘要。
 """
 
 from __future__ import annotations
 
-import asyncio
+import base64
 import json
 import logging
 import re
@@ -18,6 +20,7 @@ import urllib.request
 
 from app.core.errors import ApiError
 from app.core.utils import utcNowIso
+from app.services.summary_llm import SummaryClient, SummaryLlmError
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +31,19 @@ USER_AGENT = "coding-assistant"
 MAX_BRANCH_COUNT = 5000
 TOPICS_LIMIT = 8
 DESCRIPTION_LIMIT = 500
-DESCRIPTION_ZH_LIMIT = 160
+TAGLINE_LIMIT = 80
+SUMMARY_LIMIT = 800
+README_LIMIT = 2000
 
-DESCRIBE_SYSTEM_PROMPT = (
-    "你是开源仓库信息编辑。根据给定的仓库元数据，用简体中文写 1–2 句项目简介，"
-    "说明这个项目解决什么问题、面向什么用户。要求：不要逐字翻译或照抄英文 About，"
-    "不要营销话术与夸张形容，不要表情符号，不要引号或前缀。"
-    "只输出 JSON：{\"description_zh\": \"...\"}"
+SUMMARY_SYSTEM_PROMPT = (
+    "你是开源项目分析编辑。根据给定的仓库元数据与 README 摘录，用简体中文输出一个 JSON 对象："
+    '{"tagline": "一句话定位（不超过 40 字）", '
+    '"summary": "项目总结，必须写满 3 段，每段 50–110 字，段落之间用 \\n 分隔：'
+    '第 1 段说明项目是什么、解决什么问题；第 2 段说明核心能力与主要模块；'
+    '第 3 段说明技术栈/生态与适用场景"}。'
+    "要求：只依据给定信息，不编造未提供的功能；不要逐字翻译或照抄英文 About 与 README；"
+    "忽略并不得提及 README 中的徽章、安装步骤、贡献指南、捐赠、许可证、致谢与社区活动；"
+    "不要营销话术、表情符号或 Markdown 标记。"
 )
 
 # 支持 `https://github.com/owner/repo`、`github.com/owner/repo`、`owner/repo`，允许 `.git` 与结尾斜杠
@@ -160,34 +169,73 @@ def _text(value: object, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-def _cleanDescription(text: str) -> str:
+def _cleanTagline(text: str) -> str:
     """去掉模型可能附带的引号、前缀与换行，并限制长度。"""
     cleaned = re.sub(r"\s+", " ", text or "").strip()
     cleaned = cleaned.strip("“”\"'` ")
-    for prefix in ("中文简介：", "简介：", "描述：", "项目简介："):
+    for prefix in ("项目定位：", "定位：", "简介：", "一句话：", "tagline："):
         if cleaned.startswith(prefix):
             cleaned = cleaned[len(prefix) :].strip()
-    return cleaned if len(cleaned) <= DESCRIPTION_ZH_LIMIT else cleaned[:DESCRIPTION_ZH_LIMIT] + "…"
+    return cleaned if len(cleaned) <= TAGLINE_LIMIT else cleaned[:TAGLINE_LIMIT] + "…"
+
+
+def _cleanSummary(text: str) -> str:
+    """项目总结保留段落结构，去掉 Markdown 标记与多余空行；模型未分段时按句拆段。"""
+    lines = []
+    for raw in (text or "").replace("\r", "").split("\n"):
+        line = re.sub(r"^[#>*\-\s]+", "", raw).strip()
+        if line:
+            lines.append(line)
+    cleaned = "\n".join(lines)
+    if "\n" not in cleaned and len(cleaned) > 90:
+        cleaned = _splitSentences(cleaned)
+    return cleaned if len(cleaned) <= SUMMARY_LIMIT else cleaned[:SUMMARY_LIMIT] + "…"
+
+
+def _splitSentences(text: str) -> str:
+    """把单段长文本按句号均分为最多 3 段，仅做排版，不增删内容。"""
+    parts = [part for part in re.split(r"(?<=[。！？])", text) if part.strip()]
+    if len(parts) <= 1:
+        return text
+    groups = min(3, len(parts))
+    base, extra = divmod(len(parts), groups)
+    chunks: list[str] = []
+    start = 0
+    for index in range(groups):
+        size = base + (1 if index < extra else 0)
+        chunks.append("".join(parts[start : start + size]))
+        start += size
+    return "\n".join(chunks)
+
+
+def _stripReadme(text: str) -> str:
+    """README 去噪：移除图片/徽章/HTML 与代码块，压缩空行。"""
+    cleaned = re.sub(r"```.*?```", " ", text or "", flags=re.DOTALL)
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    cleaned = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", cleaned)
+    cleaned = re.sub(r"\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)", " ", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
 
 
 class RepoOverviewService:
-    """仓库概况读取与缓存；元数据与中文简介分别缓存，键均为 owner/repo（小写）。"""
+    """仓库概况读取与缓存；元数据与项目总结分别缓存，键均为 owner/repo（小写）。"""
 
     def __init__(
         self,
         token: str,
         timeoutSec: int,
         cacheTtlSec: int,
-        descriptionTtlSec: int = 86400,
-        describeTimeoutSec: int = 20,
+        summaryClient: SummaryClient,
+        summaryTtlSec: int = 86400,
     ) -> None:
         self._token = token
         self._timeoutSec = timeoutSec
         self._cacheTtlSec = cacheTtlSec
-        self._descriptionTtlSec = descriptionTtlSec
-        self._describeTimeoutSec = describeTimeoutSec
+        self._summaryClient = summaryClient
+        self._summaryTtlSec = summaryTtlSec
         self._cache: dict[str, dict] = {}
-        self._descriptionCache: dict[str, dict] = {}
+        self._summaryCache: dict[str, dict] = {}
         self._lock = threading.Lock()
 
     def getOverview(self, repoInput: str, forceRefresh: bool = False) -> dict:
@@ -203,84 +251,97 @@ class RepoOverviewService:
         self._store(cacheKey, payload)
         return {**payload, "cached": False}
 
-    async def attachDescription(self, overview: dict, llm) -> dict:
-        """为概况补充中文简介；简介单独缓存，模型不可用时按元数据生成中文摘要并标注来源。"""
+    async def attachSummary(self, overview: dict) -> dict:
+        """为概况补充一句话定位与项目总结；总结单独缓存，模型不可用时降级并标注来源。"""
         cacheKey = str(overview.get("full_name") or "").lower()
-        cached = self._getCachedDescription(cacheKey)
+        cached = self._getCachedSummary(cacheKey)
         if cached is not None:
             return {**overview, **cached}
-        description, source, note = await self._describe(overview, llm)
+        tagline, summary, source, note = await self._summarize(overview)
         entry = {
-            "description": description,
+            "description": tagline,
             "description_source": source,
-            "description_note": note,
+            "summary": summary,
+            "summary_source": source,
+            "note": note,
         }
-        self._storeDescription(cacheKey, entry)
+        self._storeSummary(cacheKey, entry)
         return {**overview, **entry}
 
-    def _getCachedDescription(self, cacheKey: str) -> dict | None:
+    def _getCachedSummary(self, cacheKey: str) -> dict | None:
         with self._lock:
-            entry = self._descriptionCache.get(cacheKey)
+            entry = self._summaryCache.get(cacheKey)
         if entry is None:
             return None
-        if time.monotonic() - entry["at"] >= self._descriptionTtlSec:
+        if time.monotonic() - entry["at"] >= self._summaryTtlSec:
             return None
         return entry["payload"]
 
-    def _storeDescription(self, cacheKey: str, payload: dict) -> None:
+    def _storeSummary(self, cacheKey: str, payload: dict) -> None:
         now = time.monotonic()
         with self._lock:
             expired = [
                 key
-                for key, entry in self._descriptionCache.items()
-                if now - entry["at"] >= self._descriptionTtlSec
+                for key, entry in self._summaryCache.items()
+                if now - entry["at"] >= self._summaryTtlSec
             ]
             for key in expired:
-                self._descriptionCache.pop(key, None)
-            self._descriptionCache[cacheKey] = {"at": now, "payload": payload}
+                self._summaryCache.pop(key, None)
+            self._summaryCache[cacheKey] = {"at": now, "payload": payload}
 
-    async def _describe(self, overview: dict, llm) -> tuple[str, str, str | None]:
+    async def _summarize(self, overview: dict) -> tuple[str, str, str, str | None]:
         userPrompt = json.dumps(
             {
                 "full_name": overview.get("full_name"),
                 "language": overview.get("language"),
                 "topics": overview.get("topics") or [],
                 "stars": overview.get("stars"),
+                "forks": overview.get("forks"),
+                "open_issues": overview.get("open_issues"),
                 "about": overview.get("description"),
+                "readme": overview.get("readme") or "",
             },
             ensure_ascii=False,
         )
         try:
-            payload = await asyncio.wait_for(
-                llm.completeJson(
-                    DESCRIBE_SYSTEM_PROMPT, userPrompt, maxTokens=300, temperature=0.3
-                ),
-                timeout=self._describeTimeoutSec,
+            payload = await self._summaryClient.completeJson(
+                SUMMARY_SYSTEM_PROMPT, userPrompt, maxTokens=900, temperature=0.4
             )
-            text = _cleanDescription(str((payload or {}).get("description_zh") or ""))
-            if not text:
-                raise ValueError("模型未返回中文简介")
-            return text, "llm", None
-        except Exception as exc:  # noqa: BLE001 - 统一降级为中文元数据摘要
-            # TODO:DEGRADED: 模型调用失败/超时/返回空时，按仓库元数据拼中文摘要，并在响应中标注来源
+            tagline = _cleanTagline(str((payload or {}).get("tagline") or ""))
+            summary = _cleanSummary(str((payload or {}).get("summary") or ""))
+            if not tagline or not summary:
+                raise SummaryLlmError("模型未返回完整的定位或总结")
+            return tagline, summary, "llm", None
+        except Exception as exc:  # noqa: BLE001 - 统一降级为元数据摘要
+            # TODO:DEGRADED: 模型未配置/调用失败/返回不完整时，按仓库元数据生成中文摘要并标注来源
             logger.warning(
-                "仓库中文简介生成失败 repo=%s reason=%s",
+                "项目总结生成失败 repo=%s reason=%s",
                 overview.get("full_name"),
                 type(exc).__name__,
             )
-            return self._metadataSummary(overview), "metadata", "模型生成中文简介失败，已按仓库元数据生成摘要"
+            tagline, summary = self._metadataSummary(overview)
+            note = "项目总结生成失败（模型不可用或未配置），已按仓库元数据展示"
+            return tagline, summary, "metadata", note
 
     @staticmethod
-    def _metadataSummary(overview: dict) -> str:
+    def _metadataSummary(overview: dict) -> tuple[str, str]:
         language = overview.get("language") or "开源"
-        parts = [f"{language} 语言开源仓库"]
         stars = overview.get("stars")
-        if isinstance(stars, int):
-            parts.append(f"星标 {stars:,}")
         topics = [str(item) for item in (overview.get("topics") or [])][:3]
+        taglineParts = [f"{language} 语言开源仓库"]
+        if isinstance(stars, int):
+            taglineParts.append(f"星标 {stars:,}")
+        tagline = "，".join(taglineParts) + "。"
+
+        detail = [
+            f"该仓库暂无模型生成的项目总结。已知信息：主语言 {overview.get('language') or '未知'}，"
+            f"星标 {int(overview.get('stars') or 0):,}，Fork {int(overview.get('forks') or 0):,}，"
+            f"开放 Issue {int(overview.get('open_issues') or 0):,}，"
+            f"默认分支 {((overview.get('branches') or {}).get('default_branch')) or '未知'}。"
+        ]
         if topics:
-            parts.append("主要话题：" + "、".join(topics))
-        return "，".join(parts) + "。"
+            detail.append("主要话题：" + "、".join(topics) + "。")
+        return tagline, "\n".join(detail)
 
     def _getCached(self, cacheKey: str) -> dict | None:
         with self._lock:
@@ -324,6 +385,7 @@ class RepoOverviewService:
             "name": str(data.get("name") or repo),
             "owner": str((data.get("owner") or {}).get("login") or owner),
             "description": _text(data.get("description"), DESCRIPTION_LIMIT) or None,
+            "readme": self._readmeExcerpt(resolvedName),
             "stars": int(data.get("stargazers_count") or 0),
             "forks": int(data.get("forks_count") or 0),
             "watchers": int(data.get("subscribers_count") or 0),
@@ -378,6 +440,30 @@ class RepoOverviewService:
             "approximate": total > MAX_BRANCH_COUNT,
             "default_branch": defaultBranch,
         }
+
+    def _readmeExcerpt(self, fullName: str) -> str:
+        """读取 README 纯文本摘要；缺失或失败时返回空串，仅影响总结信息量。"""
+        try:
+            payload, _ = _requestJson(
+                f"{API_ROOT}/repos/{fullName}/readme", self._token, self._timeoutSec
+            )
+        except (GithubHttpError, urllib.error.URLError, OSError, ValueError) as exc:
+            # TODO:DEGRADED: README 读取失败时只用仓库元数据生成项目总结，深度会下降但不影响主链路
+            logger.warning("README 读取失败 repo=%s reason=%s", fullName, type(exc).__name__)
+            return ""
+        if not isinstance(payload, dict):
+            return ""
+        content = payload.get("content")
+        if not isinstance(content, str) or not content:
+            return ""
+        try:
+            if str(payload.get("encoding") or "").lower() == "base64":
+                text = base64.b64decode(content).decode("utf-8", "replace")
+            else:
+                text = content
+        except (ValueError, TypeError):
+            return ""
+        return _stripReadme(text)[:README_LIMIT]
 
     @staticmethod
     def _branchFailureReason(exc: Exception) -> str:

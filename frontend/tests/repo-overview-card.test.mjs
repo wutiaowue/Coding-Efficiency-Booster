@@ -18,7 +18,9 @@ const READY_DATA = {
   owner: "octocat",
   description: "一个用于演示 GitHub 基础操作的示例仓库。",
   description_source: "llm",
-  description_note: null,
+  summary: "这是一个用于练习 GitHub 基础操作的示例仓库。\n它包含 README 与示例文件，适合初学者了解仓库创建与提交流程。",
+  summary_source: "llm",
+  note: null,
   stars: 4067,
   forks: 7992,
   watchers: 1752,
@@ -78,7 +80,9 @@ test("就绪态：核心字段完整渲染", () => {
   assert.match(html, /7,992/);
   assert.match(html, /MIT/);
   assert.match(html, /master/);
-  assert.match(html, /AI 中文简介/);
+  assert.match(html, /项目总结/);
+  assert.match(html, /AI 项目总结/);
+  assert.match(html, /适合初学者了解仓库创建与提交流程/);
   assert.match(html, /数据来源 GitHub/);
   assert.match(html, /data-action="repo-refresh"/);
 });
@@ -102,8 +106,27 @@ test("就绪态：fields 只渲染指定字段", () => {
   });
   assert.match(html, /4,067/);
   assert.doesNotMatch(html, /repo-desc/);
+  assert.doesNotMatch(html, /repo-summary/);
   assert.doesNotMatch(html, /repo-meta/);
   assert.doesNotMatch(html, /开放 Issue/);
+});
+
+test("就绪态：summary 按段落渲染并标注来源", () => {
+  const html = renderRepoOverviewCard({ status: "ready", data: READY_DATA });
+  assert.match(html, /repo-summary/);
+  assert.equal((html.match(/<p>/g) || []).length, 2);
+
+  const degraded = renderRepoOverviewCard({
+    status: "ready",
+    data: {
+      ...READY_DATA,
+      summary: "元数据摘要内容。",
+      summary_source: "metadata",
+      note: "项目总结生成失败（模型不可用或未配置），已按仓库元数据展示",
+    },
+  });
+  assert.match(degraded, /元数据摘要/);
+  assert.match(degraded, /项目总结生成失败/);
 });
 
 test("就绪态：转义不可信文本，避免注入", () => {

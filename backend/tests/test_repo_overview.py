@@ -1,4 +1,4 @@
-import asyncio
+import base64
 import urllib.error
 
 import pytest
@@ -8,22 +8,31 @@ from app.services import repo_overview
 from app.services.repo_overview import (
     MAX_BRANCH_COUNT,
     RepoOverviewService,
-    _cleanDescription,
+    _cleanSummary,
+    _cleanTagline,
     _lastPage,
+    _stripReadme,
     parseRepoInput,
 )
 
+README_TEXT = "# Hello-World\n\nThis is a demo repository for GitHub beginners."
 
-class FakeLlm:
-    """仅实现 completeJson 的模型替身，用于中文简介生成。"""
+
+class FakeSummary:
+    """仅实现 completeJson 的项目总结模型替身。"""
 
     def __init__(self, result: dict | None = None, error: Exception | None = None) -> None:
-        self.result = result if result is not None else {"description_zh": "一个用于演示的中文简介。"}
+        self.result = result or {
+            "tagline": "一个用于演示 GitHub 基础操作的示例仓库。",
+            "summary": "这是一个用于练习 GitHub 基础操作的示例仓库。\n它包含 README 与示例文件，适合初学者了解仓库创建与提交流程。",
+        }
         self.error = error
         self.calls = 0
+        self.lastUserPrompt = ""
 
-    async def completeJson(self, systemPrompt, userPrompt, *, maxTokens=2000, temperature=0.2):
+    async def completeJson(self, systemPrompt, userPrompt, *, maxTokens=900, temperature=0.4):
         self.calls += 1
+        self.lastUserPrompt = userPrompt
         if self.error is not None:
             raise self.error
         return self.result
@@ -58,11 +67,19 @@ def installGithub(
     branchHeaders: dict | None = None,
     branchError: Exception | None = None,
     repoError: Exception | None = None,
+    readmeError: Exception | None = None,
 ) -> None:
-    """替换模块级 _requestJson，按 URL 返回仓库元数据或分支数据。"""
+    """替换模块级 _requestJson，按 URL 返回仓库元数据、README 或分支数据。"""
 
     def fakeRequest(url: str, token: str, timeoutSec: int):
         calls.append(url)
+        if "/readme" in url:
+            if readmeError is not None:
+                raise readmeError
+            return {
+                "encoding": "base64",
+                "content": base64.b64encode(README_TEXT.encode("utf-8")).decode("ascii"),
+            }, {}
         if "/branches" in url:
             if branchError is not None:
                 raise branchError
@@ -74,6 +91,10 @@ def installGithub(
         return fakeRepo(), {}
 
     monkeypatch.setattr(repo_overview, "_requestJson", fakeRequest)
+
+
+def makeService(summary: FakeSummary | None = None, ttl: int = 60, summaryTtl: int = 86400):
+    return RepoOverviewService("", 15, ttl, summary or FakeSummary(), summaryTtl)
 
 
 def test_parse_repo_input_variants():
@@ -101,10 +122,33 @@ def test_last_page_from_link_header():
     assert _lastPage({}) is None
 
 
+def test_clean_tagline_and_summary():
+    assert _cleanTagline("“一个中文定位。”") == "一个中文定位。"
+    assert _cleanTagline("项目定位：一个中文定位。") == "一个中文定位。"
+    assert _cleanSummary("# 标题\n\n第一段。\n- 第二段。") == "标题\n第一段。\n第二段。"
+    assert len(_cleanSummary("x" * 1200)) == repo_overview.SUMMARY_LIMIT + 1
+
+
+def test_clean_summary_splits_long_single_paragraph():
+    sentence = "这是一个用于测试自动分段的较长句子，包含足够的信息量。"
+    text = sentence * 4
+    cleaned = _cleanSummary(text)
+    assert cleaned.count("\n") == 2
+    assert cleaned.replace("\n", "") == text
+
+
+def test_strip_readme_removes_noise():
+    raw = "# 标题\n![badge](https://x/y.svg)\n```py\nprint(1)\n```\n正文内容"
+    cleaned = _stripReadme(raw)
+    assert "badge" not in cleaned
+    assert "print(1)" not in cleaned
+    assert "正文内容" in cleaned
+
+
 def test_overview_maps_github_fields(monkeypatch):
     calls: list[str] = []
     installGithub(monkeypatch, calls)
-    service = RepoOverviewService("", 15, 60)
+    service = makeService()
     data = service.getOverview("https://github.com/octocat/Hello-World")
 
     assert data["full_name"] == "octocat/Hello-World"
@@ -120,17 +164,18 @@ def test_overview_maps_github_fields(monkeypatch):
     assert data["archived"] is False
     assert data["cached"] is False
     assert data["fetched_at"].endswith("Z")
+    # 内部字段：README 摘录供模型总结使用
+    assert "This is a demo repository" in data["readme"]
     # 只有 1 个分支且无 Link 头时按 1 计
     assert data["branches"] == {"count": 1, "approximate": False, "default_branch": "master"}
-    assert len(calls) == 2
+    assert len(calls) == 3  # 元数据 + README + 分支
 
 
 def test_branch_count_uses_last_page(monkeypatch):
     calls: list[str] = []
     link = '<https://api.github.com/repositories/1/branches?per_page=1&page=31>; rel="last"'
     installGithub(monkeypatch, calls, branchPayload=[{"name": "master"}], branchHeaders={"link": link})
-    service = RepoOverviewService("", 15, 60)
-    data = service.getOverview("octocat/Hello-World")
+    data = makeService().getOverview("octocat/Hello-World")
     assert data["branches"]["count"] == 31
     assert data["branches"]["approximate"] is False
 
@@ -139,115 +184,129 @@ def test_branch_count_capped_and_marked_approximate(monkeypatch):
     calls: list[str] = []
     link = f'<https://api.github.com/repositories/1/branches?per_page=1&page={MAX_BRANCH_COUNT + 20}>; rel="last"'
     installGithub(monkeypatch, calls, branchPayload=[{"name": "main"}], branchHeaders={"link": link})
-    service = RepoOverviewService("", 15, 60)
-    data = service.getOverview("octocat/Hello-World")
+    data = makeService().getOverview("octocat/Hello-World")
     assert data["branches"]["count"] == MAX_BRANCH_COUNT
     assert data["branches"]["approximate"] is True
 
 
 def test_branch_failure_degrades_with_note(monkeypatch):
     calls: list[str] = []
-    installGithub(
-        monkeypatch,
-        calls,
-        branchError=urllib.error.URLError("boom"),
-    )
-    service = RepoOverviewService("", 15, 60)
-    data = service.getOverview("octocat/Hello-World")
+    installGithub(monkeypatch, calls, branchError=urllib.error.URLError("boom"))
+    data = makeService().getOverview("octocat/Hello-World")
     assert data["branches"]["count"] is None
     assert "分支数读取失败" in data["branches"]["note"]
+    assert data["stars"] == 4067
+
+
+def test_readme_failure_degrades_without_blocking(monkeypatch):
+    calls: list[str] = []
+    installGithub(monkeypatch, calls, readmeError=urllib.error.URLError("boom"))
+    data = makeService().getOverview("octocat/Hello-World")
+    assert data["readme"] == ""
     assert data["stars"] == 4067
 
 
 def test_cache_hit_and_force_refresh(monkeypatch):
     calls: list[str] = []
     installGithub(monkeypatch, calls)
-    service = RepoOverviewService("", 15, 60)
+    service = makeService()
 
     first = service.getOverview("octocat/Hello-World")
     second = service.getOverview("https://github.com/octocat/hello-world")
     assert first["cached"] is False
     assert second["cached"] is True
-    assert len(calls) == 2  # 命中缓存不再请求 GitHub
+    assert len(calls) == 3  # 命中缓存不再请求 GitHub
 
     refreshed = service.getOverview("octocat/Hello-World", forceRefresh=True)
     assert refreshed["cached"] is False
-    assert len(calls) == 4
+    assert len(calls) == 6
 
 
 def test_cache_ttl_zero_always_refetches(monkeypatch):
     calls: list[str] = []
     installGithub(monkeypatch, calls)
-    service = RepoOverviewService("", 15, 0)
+    service = makeService(ttl=0)
     service.getOverview("octocat/Hello-World")
     service.getOverview("octocat/Hello-World")
-    assert len(calls) == 4
+    assert len(calls) == 6
 
 
-def test_clean_description_strips_prefix_and_quotes():
-    assert _cleanDescription("“一个中文简介。”") == "一个中文简介。"
-    assert _cleanDescription("中文简介：一个中文简介。") == "一个中文简介。"
-    assert len(_cleanDescription("x" * 400)) == repo_overview.DESCRIPTION_ZH_LIMIT + 1
-
-
-def test_attach_description_uses_llm(monkeypatch):
+def test_attach_summary_uses_model(monkeypatch):
     calls: list[str] = []
     installGithub(monkeypatch, calls)
-    service = RepoOverviewService("", 15, 60)
+    summary = FakeSummary(
+        {
+            "tagline": "面向初学者的 GitHub 示例仓库。",
+            "summary": "这是一个用于演示 GitHub 基础操作的仓库。\n包含 README 与示例文件。",
+        }
+    )
+    service = makeService(summary)
     overview = service.getOverview("octocat/Hello-World")
     assert overview["description"] == "My first repository on GitHub!"
 
-    llm = FakeLlm({"description_zh": "一个用于演示的示例仓库，包含最基础的 README 与示例代码。"})
-    data = asyncio.run(service.attachDescription(overview, llm))
+    import asyncio
 
-    assert data["description"] == "一个用于演示的示例仓库，包含最基础的 README 与示例代码。"
+    data = asyncio.run(service.attachSummary(overview))
+
+    assert data["description"] == "面向初学者的 GitHub 示例仓库。"
     assert data["description_source"] == "llm"
-    assert data["description_note"] is None
-    assert llm.calls == 1
+    assert data["summary"] == "这是一个用于演示 GitHub 基础操作的仓库。\n包含 README 与示例文件。"
+    assert data["summary_source"] == "llm"
+    assert data["note"] is None
+    assert summary.calls == 1
+    # README 摘录参与提示词
+    assert "This is a demo repository" in summary.lastUserPrompt
 
 
-def test_attach_description_degrades_to_metadata_summary(monkeypatch):
+def test_attach_summary_degrades_to_metadata(monkeypatch):
     calls: list[str] = []
     installGithub(monkeypatch, calls)
-    service = RepoOverviewService("", 15, 60)
+    service = makeService(FakeSummary(error=RuntimeError("boom")))
     overview = service.getOverview("octocat/Hello-World")
 
-    llm = FakeLlm(error=RuntimeError("boom"))
-    data = asyncio.run(service.attachDescription(overview, llm))
+    import asyncio
 
+    data = asyncio.run(service.attachSummary(overview))
+
+    assert data["summary_source"] == "metadata"
     assert data["description_source"] == "metadata"
-    assert data["description_note"] == "模型生成中文简介失败，已按仓库元数据生成摘要"
+    assert data["note"] == "项目总结生成失败（模型不可用或未配置），已按仓库元数据展示"
     assert "Python" in data["description"]
-    assert "4,067" in data["description"]
-    assert data["description"] != "My first repository on GitHub!"
+    assert "主语言 Python" in data["summary"]
+    assert data["summary"] != "My first repository on GitHub!"
 
 
-def test_attach_description_cached(monkeypatch):
+def test_attach_summary_cached(monkeypatch):
     calls: list[str] = []
     installGithub(monkeypatch, calls)
-    service = RepoOverviewService("", 15, 60)
+    summary = FakeSummary()
+    service = makeService(summary)
     overview = service.getOverview("octocat/Hello-World")
-    llm = FakeLlm()
 
-    first = asyncio.run(service.attachDescription(overview, llm))
-    second = asyncio.run(service.attachDescription(overview, llm))
-    assert first["description"] == second["description"]
-    # 简介缓存命中时不重复调用模型（手动刷新也只刷新元数据）
-    assert llm.calls == 1
+    import asyncio
+
+    first = asyncio.run(service.attachSummary(overview))
+    second = asyncio.run(service.attachSummary(overview))
+    assert first["summary"] == second["summary"]
+    # 总结缓存命中时不重复调用模型（手动刷新也只刷新元数据）
+    assert summary.calls == 1
 
 
-def test_attach_description_empty_output_degrades(monkeypatch):
+def test_attach_summary_empty_output_degrades(monkeypatch):
     calls: list[str] = []
     installGithub(monkeypatch, calls)
-    service = RepoOverviewService("", 15, 60)
+    service = makeService(FakeSummary({"tagline": "", "summary": ""}))
     overview = service.getOverview("octocat/Hello-World")
-    data = asyncio.run(service.attachDescription(overview, FakeLlm({"description_zh": "  "})))
-    assert data["description_source"] == "metadata"
-    assert data["description_note"] is not None
+
+    import asyncio
+
+    data = asyncio.run(service.attachSummary(overview))
+    assert data["summary_source"] == "metadata"
+    assert data["note"] is not None
 
 
 def test_invalid_repo_url_raises_400(monkeypatch):
-    service = RepoOverviewService("", 15, 60)
+    service = makeService()
     with pytest.raises(ApiError) as exc:
         service.getOverview("https://gitlab.com/owner/repo")
     assert exc.value.statusCode == 400
@@ -257,9 +316,8 @@ def test_invalid_repo_url_raises_400(monkeypatch):
 def test_repo_not_found_maps_404(monkeypatch):
     calls: list[str] = []
     installGithub(monkeypatch, calls, repoError=repo_overview.GithubHttpError(404, {}))
-    service = RepoOverviewService("", 15, 60)
     with pytest.raises(ApiError) as exc:
-        service.getOverview("octocat/missing")
+        makeService().getOverview("octocat/missing")
     assert exc.value.statusCode == 404
     assert exc.value.code == "REPO_NOT_FOUND"
 
@@ -273,9 +331,8 @@ def test_rate_limited_maps_429(monkeypatch):
             403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1797000000"}
         ),
     )
-    service = RepoOverviewService("", 15, 60)
     with pytest.raises(ApiError) as exc:
-        service.getOverview("octocat/Hello-World")
+        makeService().getOverview("octocat/Hello-World")
     assert exc.value.statusCode == 429
     assert exc.value.code == "GITHUB_RATE_LIMITED"
 
@@ -283,24 +340,31 @@ def test_rate_limited_maps_429(monkeypatch):
 def test_network_failure_maps_503(monkeypatch):
     calls: list[str] = []
     installGithub(monkeypatch, calls, repoError=urllib.error.URLError("timeout"))
-    service = RepoOverviewService("", 15, 60)
     with pytest.raises(ApiError) as exc:
-        service.getOverview("octocat/Hello-World")
+        makeService().getOverview("octocat/Hello-World")
     assert exc.value.statusCode == 503
     assert exc.value.code == "GITHUB_UNAVAILABLE"
+
+
+def fakeSummaryComplete(success: bool = True):
+    async def completeJson(self, systemPrompt, userPrompt, *, maxTokens=900, temperature=0.4):
+        if not success:
+            raise RuntimeError("model down")
+        return {
+            "tagline": "示例仓库的中文定位。",
+            "summary": "第一段：示例仓库的项目总结。\n第二段：补充技术栈与使用场景。",
+        }
+
+    return completeJson
 
 
 def test_api_overview_ok(client, monkeypatch):
     calls: list[str] = []
     installGithub(monkeypatch, calls)
-
-    async def fakeCompleteJson(
-        self, systemPrompt, userPrompt, *, maxTokens=2000, temperature=0.2
-    ):
-        return {"description_zh": "示例仓库的中文简介：用于演示最基本的 Git 操作。"}
-
     monkeypatch.setattr(
-        "app.services.llm.LlmClient.completeJson", fakeCompleteJson, raising=True
+        "app.services.summary_llm.SummaryClient.completeJson",
+        fakeSummaryComplete(True),
+        raising=True,
     )
     response = client.get("/api/v1/repos/overview", params={"repo_url": "octocat/Hello-World"})
     assert response.status_code == 200
@@ -311,29 +375,27 @@ def test_api_overview_ok(client, monkeypatch):
     assert data["stars"] == 4067
     assert data["branches"]["default_branch"] == "master"
     assert data["license"]["spdx_id"] == "MIT"
-    assert data["description"] == "示例仓库的中文简介：用于演示最基本的 Git 操作。"
-    assert data["description_source"] == "llm"
-    assert data["description_note"] is None
+    assert data["description"] == "示例仓库的中文定位。"
+    assert data["summary"].startswith("第一段")
+    assert data["summary_source"] == "llm"
+    assert data["note"] is None
+    assert "readme" not in data
 
 
-def test_api_overview_description_degrades_when_llm_fails(client, monkeypatch):
+def test_api_overview_summary_degrades_when_model_fails(client, monkeypatch):
     calls: list[str] = []
     installGithub(monkeypatch, calls)
-
-    async def failingCompleteJson(
-        self, systemPrompt, userPrompt, *, maxTokens=2000, temperature=0.2
-    ):
-        raise RuntimeError("model down")
-
     monkeypatch.setattr(
-        "app.services.llm.LlmClient.completeJson", failingCompleteJson, raising=True
+        "app.services.summary_llm.SummaryClient.completeJson",
+        fakeSummaryComplete(False),
+        raising=True,
     )
     response = client.get("/api/v1/repos/overview", params={"repo_url": "octocat/Hello-World"})
     assert response.status_code == 200
     data = response.json()["data"]
-    assert data["description_source"] == "metadata"
-    assert data["description_note"] == "模型生成中文简介失败，已按仓库元数据生成摘要"
-    assert data["description"] != "My first repository on GitHub!"
+    assert data["summary_source"] == "metadata"
+    assert data["note"] == "项目总结生成失败（模型不可用或未配置），已按仓库元数据展示"
+    assert "主语言 Python" in data["summary"]
 
 
 def test_api_overview_invalid_url(client):

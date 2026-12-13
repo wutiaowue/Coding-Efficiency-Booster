@@ -16,6 +16,7 @@ from app.services.docker import DockerService
 from app.services.llm import LlmClient
 from app.services.preflight import PreflightService
 from app.services.repo_overview import RepoOverviewService
+from app.services.summary_llm import SummaryClient
 from app.services.workspace import WorkspaceService
 from app.sessions.store import SqliteStore
 
@@ -62,15 +63,16 @@ def buildRuntime(settings: AppSettings) -> Runtime:
     logSink = TaskLogSink(eventBus, settings.max_logs_per_task, store)
     preflight = PreflightService(settings)
     workspace = WorkspaceService(settings.workspacePath)
+    llm = LlmClient(settings)
+    summaryClient = SummaryClient(settings)
     repoOverview = RepoOverviewService(
         token=settings.github_token,
         timeoutSec=settings.github_api_timeout_sec,
         cacheTtlSec=settings.repo_overview_cache_ttl_sec,
-        descriptionTtlSec=settings.repo_overview_description_ttl_sec,
-        describeTimeoutSec=settings.repo_overview_describe_timeout_sec,
+        summaryClient=summaryClient,
+        summaryTtlSec=settings.repo_overview_description_ttl_sec,
     )
     dockerService = DockerService(settings)
-    llm = LlmClient(settings)
 
     contextBuilder = ContextBuilderAgent(llm)
     coder = CoderAgent(llm)

@@ -1,4 +1,4 @@
-import { escapeHtml, formatTime } from "./utils/format.js?v=20261213-3";
+import { escapeHtml, formatTime } from "./utils/format.js?v=20261213-4";
 
 export { escapeHtml, formatTime };
 

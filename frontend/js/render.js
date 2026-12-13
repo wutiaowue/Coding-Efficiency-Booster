@@ -100,10 +100,17 @@ export function renderRepoOverview(overview, options = {}) {
       ? "—"
       : `${branches.approximate ? "≥" : ""}${formatCount(branches.count)}`;
   const licenseText = data.license?.spdx_id || data.license?.name || "未标注";
+  const descSourceTag =
+    data.description_source === "llm"
+      ? '<span class="repo-tag">AI 中文简介</span>'
+      : data.description_source === "metadata"
+        ? '<span class="repo-tag warn">元数据摘要</span>'
+        : "";
   const tags = [
     data.language ? `<span class="repo-tag">${escapeHtml(data.language)}</span>` : "",
     `<span class="repo-tag">${escapeHtml(licenseText)}</span>`,
     data.archived ? `<span class="repo-tag warn">已归档</span>` : "",
+    descSourceTag,
   ]
     .filter(Boolean)
     .join("");
@@ -119,6 +126,9 @@ export function renderRepoOverview(overview, options = {}) {
     )
     .join("");
   const notes = [
+    data.description_note
+      ? `<div class="repo-error-inline">${escapeHtml(data.description_note)}</div>`
+      : "",
     branches.note ? `<div class="repo-error-inline">${escapeHtml(branches.note)}</div>` : "",
     overview.error ? `<div class="repo-error-inline">最近一次刷新失败：${escapeHtml(overview.error)}</div>` : "",
   ]
@@ -132,7 +142,7 @@ export function renderRepoOverview(overview, options = {}) {
         ${tags}
         ${data.cached ? '<span class="repo-cached">服务端缓存</span>' : ""}
       </div>
-      <div class="repo-desc">${escapeHtml(data.description || "该仓库未填写描述")}</div>
+      <div class="repo-desc">${escapeHtml(data.description || "暂无中文简介")}</div>
       <div class="repo-stats">${stats}</div>
       <div class="repo-meta">
         <span>主语言 <b>${escapeHtml(data.language || "—")}</b></span>

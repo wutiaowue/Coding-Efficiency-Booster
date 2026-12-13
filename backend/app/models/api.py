@@ -292,6 +292,8 @@ class RepoOverview(BaseModel):
     name: str
     owner: str
     description: str | None = None
+    description_source: str | None = None
+    description_note: str | None = None
     stars: int
     forks: int
     watchers: int = 0

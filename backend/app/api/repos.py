@@ -20,4 +20,5 @@ async def getRepoOverview(
 ) -> dict:
     runtime = getRuntime(request)
     data = await asyncio.to_thread(runtime.repoOverview.getOverview, repo_url, refresh)
+    data = await runtime.repoOverview.attachDescription(data, runtime.llm)
     return envelope(data)

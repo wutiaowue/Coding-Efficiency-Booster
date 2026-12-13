@@ -1,3 +1,4 @@
+import asyncio
 import urllib.error
 
 import pytest
@@ -7,9 +8,25 @@ from app.services import repo_overview
 from app.services.repo_overview import (
     MAX_BRANCH_COUNT,
     RepoOverviewService,
+    _cleanDescription,
     _lastPage,
     parseRepoInput,
 )
+
+
+class FakeLlm:
+    """仅实现 completeJson 的模型替身，用于中文简介生成。"""
+
+    def __init__(self, result: dict | None = None, error: Exception | None = None) -> None:
+        self.result = result if result is not None else {"description_zh": "一个用于演示的中文简介。"}
+        self.error = error
+        self.calls = 0
+
+    async def completeJson(self, systemPrompt, userPrompt, *, maxTokens=2000, temperature=0.2):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return self.result
 
 
 def fakeRepo(owner: str = "octocat", name: str = "Hello-World") -> dict:
@@ -167,6 +184,68 @@ def test_cache_ttl_zero_always_refetches(monkeypatch):
     assert len(calls) == 4
 
 
+def test_clean_description_strips_prefix_and_quotes():
+    assert _cleanDescription("“一个中文简介。”") == "一个中文简介。"
+    assert _cleanDescription("中文简介：一个中文简介。") == "一个中文简介。"
+    assert len(_cleanDescription("x" * 400)) == repo_overview.DESCRIPTION_ZH_LIMIT + 1
+
+
+def test_attach_description_uses_llm(monkeypatch):
+    calls: list[str] = []
+    installGithub(monkeypatch, calls)
+    service = RepoOverviewService("", 15, 60)
+    overview = service.getOverview("octocat/Hello-World")
+    assert overview["description"] == "My first repository on GitHub!"
+
+    llm = FakeLlm({"description_zh": "一个用于演示的示例仓库，包含最基础的 README 与示例代码。"})
+    data = asyncio.run(service.attachDescription(overview, llm))
+
+    assert data["description"] == "一个用于演示的示例仓库，包含最基础的 README 与示例代码。"
+    assert data["description_source"] == "llm"
+    assert data["description_note"] is None
+    assert llm.calls == 1
+
+
+def test_attach_description_degrades_to_metadata_summary(monkeypatch):
+    calls: list[str] = []
+    installGithub(monkeypatch, calls)
+    service = RepoOverviewService("", 15, 60)
+    overview = service.getOverview("octocat/Hello-World")
+
+    llm = FakeLlm(error=RuntimeError("boom"))
+    data = asyncio.run(service.attachDescription(overview, llm))
+
+    assert data["description_source"] == "metadata"
+    assert data["description_note"] == "模型生成中文简介失败，已按仓库元数据生成摘要"
+    assert "Python" in data["description"]
+    assert "4,067" in data["description"]
+    assert data["description"] != "My first repository on GitHub!"
+
+
+def test_attach_description_cached(monkeypatch):
+    calls: list[str] = []
+    installGithub(monkeypatch, calls)
+    service = RepoOverviewService("", 15, 60)
+    overview = service.getOverview("octocat/Hello-World")
+    llm = FakeLlm()
+
+    first = asyncio.run(service.attachDescription(overview, llm))
+    second = asyncio.run(service.attachDescription(overview, llm))
+    assert first["description"] == second["description"]
+    # 简介缓存命中时不重复调用模型（手动刷新也只刷新元数据）
+    assert llm.calls == 1
+
+
+def test_attach_description_empty_output_degrades(monkeypatch):
+    calls: list[str] = []
+    installGithub(monkeypatch, calls)
+    service = RepoOverviewService("", 15, 60)
+    overview = service.getOverview("octocat/Hello-World")
+    data = asyncio.run(service.attachDescription(overview, FakeLlm({"description_zh": "  "})))
+    assert data["description_source"] == "metadata"
+    assert data["description_note"] is not None
+
+
 def test_invalid_repo_url_raises_400(monkeypatch):
     service = RepoOverviewService("", 15, 60)
     with pytest.raises(ApiError) as exc:
@@ -214,6 +293,15 @@ def test_network_failure_maps_503(monkeypatch):
 def test_api_overview_ok(client, monkeypatch):
     calls: list[str] = []
     installGithub(monkeypatch, calls)
+
+    async def fakeCompleteJson(
+        self, systemPrompt, userPrompt, *, maxTokens=2000, temperature=0.2
+    ):
+        return {"description_zh": "示例仓库的中文简介：用于演示最基本的 Git 操作。"}
+
+    monkeypatch.setattr(
+        "app.services.llm.LlmClient.completeJson", fakeCompleteJson, raising=True
+    )
     response = client.get("/api/v1/repos/overview", params={"repo_url": "octocat/Hello-World"})
     assert response.status_code == 200
     payload = response.json()
@@ -223,6 +311,29 @@ def test_api_overview_ok(client, monkeypatch):
     assert data["stars"] == 4067
     assert data["branches"]["default_branch"] == "master"
     assert data["license"]["spdx_id"] == "MIT"
+    assert data["description"] == "示例仓库的中文简介：用于演示最基本的 Git 操作。"
+    assert data["description_source"] == "llm"
+    assert data["description_note"] is None
+
+
+def test_api_overview_description_degrades_when_llm_fails(client, monkeypatch):
+    calls: list[str] = []
+    installGithub(monkeypatch, calls)
+
+    async def failingCompleteJson(
+        self, systemPrompt, userPrompt, *, maxTokens=2000, temperature=0.2
+    ):
+        raise RuntimeError("model down")
+
+    monkeypatch.setattr(
+        "app.services.llm.LlmClient.completeJson", failingCompleteJson, raising=True
+    )
+    response = client.get("/api/v1/repos/overview", params={"repo_url": "octocat/Hello-World"})
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["description_source"] == "metadata"
+    assert data["description_note"] == "模型生成中文简介失败，已按仓库元数据生成摘要"
+    assert data["description"] != "My first repository on GitHub!"
 
 
 def test_api_overview_invalid_url(client):

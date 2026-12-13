@@ -70,6 +70,10 @@ class AppSettings(BaseSettings):
     github_api_timeout_sec: int = Field(default=15, ge=5, le=60)
     # 仓库概况服务端缓存（秒）；0 表示不缓存
     repo_overview_cache_ttl_sec: int = Field(default=60, ge=0, le=3600)
+    # 仓库中文简介缓存（秒），默认 24 小时：避免每次刷新都调用模型
+    repo_overview_description_ttl_sec: int = Field(default=86400, ge=0, le=604800)
+    # 生成中文简介的模型调用超时（秒）
+    repo_overview_describe_timeout_sec: int = Field(default=20, ge=5, le=120)
 
     @model_validator(mode="after")
     def checkTimeoutConsistency(self) -> "AppSettings":

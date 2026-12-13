@@ -1,6 +1,6 @@
-import { api, ApiError } from "./api.js?v=20261212-3";
-import { initTheme } from "./theme.js?v=20261212-3";
-import { TaskStreamManager } from "./stream.js?v=20261212-3";
+import { api, ApiError } from "./api.js?v=20261213-1";
+import { initTheme } from "./theme.js?v=20261213-1";
+import { TaskStreamManager } from "./stream.js?v=20261213-1";
 import {
   formatTime,
   normalizeTask,
@@ -10,7 +10,7 @@ import {
   renderRepoOverview,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261212-3";
+} from "./render.js?v=20261213-1";
 
 const state = {
   sessions: [],

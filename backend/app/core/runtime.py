@@ -66,6 +66,8 @@ def buildRuntime(settings: AppSettings) -> Runtime:
         token=settings.github_token,
         timeoutSec=settings.github_api_timeout_sec,
         cacheTtlSec=settings.repo_overview_cache_ttl_sec,
+        descriptionTtlSec=settings.repo_overview_description_ttl_sec,
+        describeTimeoutSec=settings.repo_overview_describe_timeout_sec,
     )
     dockerService = DockerService(settings)
     llm = LlmClient(settings)

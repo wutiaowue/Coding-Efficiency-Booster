@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import re
 import threading
 import time
@@ -17,6 +19,8 @@ import urllib.request
 from app.core.errors import ApiError
 from app.core.utils import utcNowIso
 
+logger = logging.getLogger(__name__)
+
 API_ROOT = "https://api.github.com"
 USER_AGENT = "coding-assistant"
 
@@ -24,6 +28,14 @@ USER_AGENT = "coding-assistant"
 MAX_BRANCH_COUNT = 5000
 TOPICS_LIMIT = 8
 DESCRIPTION_LIMIT = 500
+DESCRIPTION_ZH_LIMIT = 160
+
+DESCRIBE_SYSTEM_PROMPT = (
+    "你是开源仓库信息编辑。根据给定的仓库元数据，用简体中文写 1–2 句项目简介，"
+    "说明这个项目解决什么问题、面向什么用户。要求：不要逐字翻译或照抄英文 About，"
+    "不要营销话术与夸张形容，不要表情符号，不要引号或前缀。"
+    "只输出 JSON：{\"description_zh\": \"...\"}"
+)
 
 # 支持 `https://github.com/owner/repo`、`github.com/owner/repo`、`owner/repo`，允许 `.git` 与结尾斜杠
 URL_PATTERN = re.compile(
@@ -148,14 +160,34 @@ def _text(value: object, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
-class RepoOverviewService:
-    """仓库概况读取与缓存；缓存按 owner/repo（小写）为键，TTL 内直接复用。"""
+def _cleanDescription(text: str) -> str:
+    """去掉模型可能附带的引号、前缀与换行，并限制长度。"""
+    cleaned = re.sub(r"\s+", " ", text or "").strip()
+    cleaned = cleaned.strip("“”\"'` ")
+    for prefix in ("中文简介：", "简介：", "描述：", "项目简介："):
+        if cleaned.startswith(prefix):
+            cleaned = cleaned[len(prefix) :].strip()
+    return cleaned if len(cleaned) <= DESCRIPTION_ZH_LIMIT else cleaned[:DESCRIPTION_ZH_LIMIT] + "…"
 
-    def __init__(self, token: str, timeoutSec: int, cacheTtlSec: int) -> None:
+
+class RepoOverviewService:
+    """仓库概况读取与缓存；元数据与中文简介分别缓存，键均为 owner/repo（小写）。"""
+
+    def __init__(
+        self,
+        token: str,
+        timeoutSec: int,
+        cacheTtlSec: int,
+        descriptionTtlSec: int = 86400,
+        describeTimeoutSec: int = 20,
+    ) -> None:
         self._token = token
         self._timeoutSec = timeoutSec
         self._cacheTtlSec = cacheTtlSec
+        self._descriptionTtlSec = descriptionTtlSec
+        self._describeTimeoutSec = describeTimeoutSec
         self._cache: dict[str, dict] = {}
+        self._descriptionCache: dict[str, dict] = {}
         self._lock = threading.Lock()
 
     def getOverview(self, repoInput: str, forceRefresh: bool = False) -> dict:
@@ -170,6 +202,85 @@ class RepoOverviewService:
         payload = self._fetch(slug[0], slug[1])
         self._store(cacheKey, payload)
         return {**payload, "cached": False}
+
+    async def attachDescription(self, overview: dict, llm) -> dict:
+        """为概况补充中文简介；简介单独缓存，模型不可用时按元数据生成中文摘要并标注来源。"""
+        cacheKey = str(overview.get("full_name") or "").lower()
+        cached = self._getCachedDescription(cacheKey)
+        if cached is not None:
+            return {**overview, **cached}
+        description, source, note = await self._describe(overview, llm)
+        entry = {
+            "description": description,
+            "description_source": source,
+            "description_note": note,
+        }
+        self._storeDescription(cacheKey, entry)
+        return {**overview, **entry}
+
+    def _getCachedDescription(self, cacheKey: str) -> dict | None:
+        with self._lock:
+            entry = self._descriptionCache.get(cacheKey)
+        if entry is None:
+            return None
+        if time.monotonic() - entry["at"] >= self._descriptionTtlSec:
+            return None
+        return entry["payload"]
+
+    def _storeDescription(self, cacheKey: str, payload: dict) -> None:
+        now = time.monotonic()
+        with self._lock:
+            expired = [
+                key
+                for key, entry in self._descriptionCache.items()
+                if now - entry["at"] >= self._descriptionTtlSec
+            ]
+            for key in expired:
+                self._descriptionCache.pop(key, None)
+            self._descriptionCache[cacheKey] = {"at": now, "payload": payload}
+
+    async def _describe(self, overview: dict, llm) -> tuple[str, str, str | None]:
+        userPrompt = json.dumps(
+            {
+                "full_name": overview.get("full_name"),
+                "language": overview.get("language"),
+                "topics": overview.get("topics") or [],
+                "stars": overview.get("stars"),
+                "about": overview.get("description"),
+            },
+            ensure_ascii=False,
+        )
+        try:
+            payload = await asyncio.wait_for(
+                llm.completeJson(
+                    DESCRIBE_SYSTEM_PROMPT, userPrompt, maxTokens=300, temperature=0.3
+                ),
+                timeout=self._describeTimeoutSec,
+            )
+            text = _cleanDescription(str((payload or {}).get("description_zh") or ""))
+            if not text:
+                raise ValueError("模型未返回中文简介")
+            return text, "llm", None
+        except Exception as exc:  # noqa: BLE001 - 统一降级为中文元数据摘要
+            # TODO:DEGRADED: 模型调用失败/超时/返回空时，按仓库元数据拼中文摘要，并在响应中标注来源
+            logger.warning(
+                "仓库中文简介生成失败 repo=%s reason=%s",
+                overview.get("full_name"),
+                type(exc).__name__,
+            )
+            return self._metadataSummary(overview), "metadata", "模型生成中文简介失败，已按仓库元数据生成摘要"
+
+    @staticmethod
+    def _metadataSummary(overview: dict) -> str:
+        language = overview.get("language") or "开源"
+        parts = [f"{language} 语言开源仓库"]
+        stars = overview.get("stars")
+        if isinstance(stars, int):
+            parts.append(f"星标 {stars:,}")
+        topics = [str(item) for item in (overview.get("topics") or [])][:3]
+        if topics:
+            parts.append("主要话题：" + "、".join(topics))
+        return "，".join(parts) + "。"
 
     def _getCached(self, cacheKey: str) -> dict | None:
         with self._lock:

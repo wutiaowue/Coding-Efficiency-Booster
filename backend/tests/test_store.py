@@ -311,6 +311,44 @@ def test_list_ai_conversations_1000_records_under_200ms(tmp_path):
     assert elapsed < 0.2
 
 
+def test_ai_messages_concurrent_read_write(tmp_path):
+    """单连接跨线程共享：并发读历史与写消息不能触发 sqlite 误用。"""
+    import threading
+
+    store = makeStore(tmp_path)
+    conversation = store.createAiConversation(
+        "octocat/hello-world", "octocat/Hello-World", "并发", "本机用户"
+    )
+    for index in range(5):
+        store.appendAiMessage(conversation["id"], "user", f"初始 {index}")
+
+    errors: list[Exception] = []
+
+    def readLoop() -> None:
+        try:
+            for _ in range(60):
+                store.listConversationMessages(conversation["id"], 20)
+        except Exception as exc:  # noqa: BLE001 - 测试收集任意异常
+            errors.append(exc)
+
+    def writeLoop() -> None:
+        try:
+            for index in range(60):
+                store.appendAiMessage(conversation["id"], "user", f"并发写入 {index}")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=readLoop) for _ in range(4)]
+    threads.append(threading.Thread(target=writeLoop))
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    assert len(store.listConversationMessages(conversation["id"], 200)) == 65
+
+
 def test_legacy_ai_messages_migrated_to_default_conversation(tmp_path):
     store = makeStore(tmp_path)
     for messageId, role, content, stamp in (

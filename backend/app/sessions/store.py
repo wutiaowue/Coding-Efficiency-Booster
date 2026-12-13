@@ -77,16 +77,19 @@ class SqliteStore:
         self._maxTasksPerSession = maxTasksPerSession
         self._maxLogsPerTask = maxLogsPerTask
         self._maxEventsPerTask = maxEventsPerTask
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._migrateAiConversations()
 
     # ---------- 内部工具 ----------
 
     def _rows(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
-        return list(self._db.execute(sql, params).fetchall())
+        # 单连接跨线程共享（asyncio.to_thread），读写都必须串行化
+        with self._lock:
+            return list(self._db.execute(sql, params).fetchall())
 
     def _row(self, sql: str, params: tuple = ()) -> sqlite3.Row | None:
-        return self._db.execute(sql, params).fetchone()
+        with self._lock:
+            return self._db.execute(sql, params).fetchone()
 
     def _taskIds(self, sessionId: str) -> list[str]:
         rows = self._rows(

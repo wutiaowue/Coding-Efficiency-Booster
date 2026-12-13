@@ -473,11 +473,36 @@ export function renderTasks(session, tasks, expandedTaskId, ui) {
     .join("")}</div>`;
 }
 
+const PROJECT_HISTORY_COLLAPSE_LIMIT = 6;
+
+function renderProjectHistoryItem(item, activeId) {
+  const active = item.id === activeId;
+  const degraded =
+    item.summary_source && item.summary_source !== "llm"
+      ? '<span class="warn">总结不可用</span>'
+      : "";
+  return `
+    <button class="project-history-item ${active ? "active" : ""}" type="button"
+      data-action="open-project-history" data-id="${escapeHtml(item.id)}"
+      aria-pressed="${active ? "true" : "false"}"
+      title="${escapeHtml(item.repo_url || item.full_name)}">
+      <span class="project-history-name">${escapeHtml(item.full_name)}</span>
+      ${item.tagline ? `<span class="project-history-tagline">${escapeHtml(item.tagline)}</span>` : ""}
+      <span class="project-history-meta">
+        <span>${escapeHtml(item.language || "未知语言")}</span>
+        <span>★ ${formatCount(item.stars)}</span>
+        <span>${formatTime(item.updated_at, true)}</span>
+        ${degraded}
+      </span>
+    </button>`;
+}
+
 /**
  * 历史总结记录列表（项目展示页左侧）。
+ * 超过 6 条时只展示最近 6 条，其余收进可展开区域，与工作台会话列表保持一致。
  * @param {Array} items 历史记录，字段见 GET /api/v1/repos/summaries
  * @param {string|null} activeId 当前在右侧展示的记录 ID
- * @param {{loading?: boolean, error?: string}} options 加载与异常态
+ * @param {{loading?: boolean, error?: string, expanded?: boolean}} options 加载、异常与折叠状态
  */
 export function renderProjectHistory(items = [], activeId = null, options = {}) {
   if (options.loading) {
@@ -489,27 +514,22 @@ export function renderProjectHistory(items = [], activeId = null, options = {}) 
   if (!items.length) {
     return '<div class="project-history-state">暂无历史记录<br />生成一次项目总结后会自动记录在这里</div>';
   }
-  return items
-    .map((item) => {
-      const active = item.id === activeId;
-      const degraded =
-        item.summary_source && item.summary_source !== "llm"
-          ? '<span class="warn">总结不可用</span>'
-          : "";
-      return `
-        <button class="project-history-item ${active ? "active" : ""}" type="button"
-          data-action="open-project-history" data-id="${escapeHtml(item.id)}"
-          aria-pressed="${active ? "true" : "false"}"
-          title="${escapeHtml(item.repo_url || item.full_name)}">
-          <span class="project-history-name">${escapeHtml(item.full_name)}</span>
-          ${item.tagline ? `<span class="project-history-tagline">${escapeHtml(item.tagline)}</span>` : ""}
-          <span class="project-history-meta">
-            <span>${escapeHtml(item.language || "未知语言")}</span>
-            <span>★ ${formatCount(item.stars)}</span>
-            <span>${formatTime(item.updated_at, true)}</span>
-            ${degraded}
-          </span>
-        </button>`;
-    })
+  const collapsible = items.length > PROJECT_HISTORY_COLLAPSE_LIMIT;
+  const head = collapsible ? items.slice(0, PROJECT_HISTORY_COLLAPSE_LIMIT) : items;
+  const extra = collapsible ? items.slice(PROJECT_HISTORY_COLLAPSE_LIMIT) : [];
+  const expanded = Boolean(options.expanded);
+  const headHtml = head
+    .map((item) => renderProjectHistoryItem(item, activeId))
     .join("");
+  const extraHtml = extra.length
+    ? `<div class="history-extra ${expanded ? "open" : ""}" aria-hidden="${expanded ? "false" : "true"}">
+        <div class="history-extra-inner" ${expanded ? "" : "inert"}>
+          ${extra.map((item) => renderProjectHistoryItem(item, activeId)).join("")}
+        </div>
+      </div>
+      <button class="history-more" type="button" data-action="toggle-project-history" aria-expanded="${expanded}">
+        ${expanded ? "收起" : "展开更多"}
+      </button>`
+    : "";
+  return `${headHtml}${extraHtml}`;
 }

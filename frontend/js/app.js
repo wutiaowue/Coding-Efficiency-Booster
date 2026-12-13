@@ -21,7 +21,7 @@ import {
   renderProjectHistory,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-22";
+} from "./render.js?v=20261213-23";
 
 const state = {
   sessions: [],
@@ -38,6 +38,8 @@ const state = {
     historyLoading: false,
     historyError: "",
     activeId: null,
+    // 历史总结记录超过 6 条时的展开状态；生成新总结后自动回到折叠态
+    historyExpanded: false,
   },
   ai: {
     open: false,
@@ -417,12 +419,40 @@ function renderProjectHistoryArea() {
   host.innerHTML = renderProjectHistory(projects.history, projects.activeId, {
     loading: projects.historyLoading && !projects.history.length,
     error: projects.historyError,
+    expanded: projects.historyExpanded,
   });
   const count = document.getElementById("projectHistoryCount");
   if (count) {
     count.textContent = projects.history.length
       ? `${projects.history.length} 条 · 点击回看`
       : "尚未生成";
+  }
+  revealActiveProjectHistory();
+}
+
+/** 让当前回看的历史记录处于可见区域 */
+function revealActiveProjectHistory() {
+  const item = document.querySelector(
+    "#projectHistoryList .project-history-item.active",
+  );
+  if (item) item.scrollIntoView({ block: "nearest" });
+}
+
+/** 就地切换历史记录折叠状态，保留高度过渡动画 */
+function toggleProjectHistory(button) {
+  const root = document.getElementById("projectHistoryList");
+  const extra = root?.querySelector(".history-extra");
+  if (!extra) return;
+  state.projects.historyExpanded = !state.projects.historyExpanded;
+  const expanded = state.projects.historyExpanded;
+  const inner = extra.querySelector(".history-extra-inner");
+  extra.classList.toggle("open", expanded);
+  extra.setAttribute("aria-hidden", expanded ? "false" : "true");
+  if (inner) inner.inert = !expanded;
+  const trigger = button || root.querySelector(".history-more");
+  if (trigger) {
+    trigger.setAttribute("aria-expanded", String(expanded));
+    trigger.textContent = expanded ? "收起" : "展开更多";
   }
 }
 
@@ -431,6 +461,8 @@ async function loadProjectHistory(options = {}) {
   const seq = ++historyRequestSeq;
   state.projects.historyLoading = true;
   state.projects.historyError = "";
+  // 生成新总结后回到折叠态，保证刚写入的记录出现在可见区域
+  if (options.selectFullName) state.projects.historyExpanded = false;
   renderProjectHistoryArea();
   try {
     const payload = await api.listProjectSummaries(30);
@@ -2049,6 +2081,9 @@ function bindEvents() {
       await generateProject();
     } else if (action === "open-project-history") {
       await openProjectSummary(target.dataset.id);
+    } else if (action === "toggle-project-history") {
+      event.stopPropagation();
+      toggleProjectHistory(target);
     } else if (action === "open-ai") {
       toggleAiPanel();
     } else if (action === "open-ai-history") {

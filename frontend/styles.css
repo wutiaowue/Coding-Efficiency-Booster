@@ -359,22 +359,28 @@ body.sidebar-resizing * {
   border-color: color-mix(in srgb, var(--red) 35%, var(--line));
 }
 
-/* 超出 6 条的会话收进可展开区域，用 grid-template-rows 实现平滑高度过渡 */
-.session-extra {
+/* 超出 6 条的历史记录收进可展开区域，用 grid-template-rows 实现平滑高度过渡
+   会话列表（session-*）与历史总结记录（history-*）共用同一套折叠样式 */
+.session-extra,
+.history-extra {
   display: grid;
   grid-template-rows: 0fr;
   transition: grid-template-rows 220ms ease;
 }
-.session-extra.open { grid-template-rows: 1fr; }
-.session-extra-inner {
+.session-extra.open,
+.history-extra.open { grid-template-rows: 1fr; }
+.session-extra-inner,
+.history-extra-inner {
   min-height: 0;
   overflow: hidden;
   opacity: 0;
   transition: opacity 180ms ease;
 }
-.session-extra.open .session-extra-inner { opacity: 1; }
+.session-extra.open .session-extra-inner,
+.history-extra.open .history-extra-inner { opacity: 1; }
 
-.session-more {
+.session-more,
+.history-more {
   margin: 10px 0 2px;
   padding: 7px 10px;
   border: 1px dashed var(--line-strong);
@@ -388,7 +394,9 @@ body.sidebar-resizing * {
   transition: color var(--transition), border-color var(--transition), background var(--transition);
 }
 .session-more:hover,
-.session-more:focus-visible {
+.session-more:focus-visible,
+.history-more:hover,
+.history-more:focus-visible {
   color: var(--ink);
   border-color: var(--accent);
   background: var(--accent-soft);
@@ -1106,6 +1114,13 @@ body.sidebar-resizing * {
   color: var(--faint);
 }
 .project-history-state.error { color: var(--red); }
+
+/* 折叠区内的记录保持与可见区一致的间距 */
+.projects-history-list .history-extra-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 
 .projects-detail {
   display: flex;

@@ -1,8 +1,8 @@
-import { api, ApiError, streamAiChat } from "./api.js?v=20261213-18";
-import { initTheme } from "./theme.js?v=20261213-18";
-import { TaskStreamManager } from "./stream.js?v=20261213-18";
-import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-18";
-import { renderMarkdown } from "./utils/markdown.js?v=20261213-18";
+import { api, ApiError, streamAiChat } from "./api.js?v=20261213-19";
+import { initTheme } from "./theme.js?v=20261213-19";
+import { TaskStreamManager } from "./stream.js?v=20261213-19";
+import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-19";
+import { renderMarkdown } from "./utils/markdown.js?v=20261213-19";
 import {
   AI_PANEL_DEFAULT_WIDTH,
   AI_PANEL_STORAGE_KEY,
@@ -10,7 +10,7 @@ import {
   SIDEBAR_STORAGE_KEY,
   clampAiPanelWidth,
   clampSidebarWidth,
-} from "./utils/layout.js?v=20261213-18";
+} from "./utils/layout.js?v=20261213-19";
 import {
   escapeHtml,
   formatTime,
@@ -21,7 +21,7 @@ import {
   renderProjectHistory,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-18";
+} from "./render.js?v=20261213-19";
 
 const state = {
   sessions: [],
@@ -251,9 +251,8 @@ function initSidebarResize() {
 /* ---------------- AI 面板宽度拖拽 ---------------- */
 
 function applyAiPanelWidth(width) {
-  document
-    .querySelector(".app-shell")
-    ?.style.setProperty("--ai-panel-width", `${width}px`);
+  // 面板是 .app-shell 的兄弟节点，变量必须写在根节点才能同时被面板与布局继承
+  document.documentElement.style.setProperty("--ai-panel-width", `${width}px`);
 }
 
 function initAiPanelResize() {

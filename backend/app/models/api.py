@@ -347,6 +347,42 @@ class ProjectSummaryPinResponse(BaseModel):
     trace_id: str
 
 
+class RecommendationItem(BaseModel):
+    id: str
+    full_name: str
+    repo_url: str
+    description: str | None = None
+    language: str | None = None
+    stars: int = 0
+    topics: list[str] = Field(default_factory=list)
+    match_score: int
+    match_reason: str
+
+
+class RecommendationLanguageTag(BaseModel):
+    name: str
+    count: int
+
+
+class RecommendationProfile(BaseModel):
+    languages: list[RecommendationLanguageTag] = Field(default_factory=list)
+    topics: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+
+
+class RecommendationData(BaseModel):
+    items: list[RecommendationItem] = Field(default_factory=list)
+    profile: RecommendationProfile
+    reason: str | None = None
+    cached: bool = False
+    generated_at: str
+
+
+class RecommendationResponse(BaseModel):
+    data: RecommendationData
+    trace_id: str
+
+
 class ProjectSummaryDetailResponse(BaseModel):
     data: RepoOverview
     trace_id: str

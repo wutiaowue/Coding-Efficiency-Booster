@@ -694,6 +694,42 @@ class SqliteStore:
         payload = _load(row["payload_json"], None)
         return payload if isinstance(payload, dict) else None
 
+    def listHistorySignals(
+        self, taskLimit: int = 200, summaryLimit: int = 50
+    ) -> dict[str, Any]:
+        """项目推荐用：最近任务与历史总结的语言、主题与仓库标识（不返回正文）。"""
+        taskRows = self._rows(
+            "SELECT repo_url, language, requirement FROM tasks"
+            " ORDER BY created_at DESC LIMIT ?",
+            (taskLimit,),
+        )
+        summaryRows = self._rows(
+            "SELECT full_name, language, payload_json FROM project_summaries"
+            " ORDER BY updated_at DESC LIMIT ?",
+            (summaryLimit,),
+        )
+        summaries = []
+        for row in summaryRows:
+            payload = _load(row["payload_json"], {}) or {}
+            summaries.append(
+                {
+                    "full_name": row["full_name"],
+                    "language": row["language"],
+                    "topics": payload.get("topics") or [],
+                }
+            )
+        return {
+            "tasks": [
+                {
+                    "repo_url": row["repo_url"],
+                    "language": row["language"],
+                    "requirement": row["requirement"],
+                }
+                for row in taskRows
+            ],
+            "summaries": summaries,
+        }
+
     # ---------- AI 对话历史 ----------
 
     # ---------- AI 对话线程 ----------

@@ -1,4 +1,4 @@
-import { api, ApiError, streamAiChat } from "./api.js?v=20261213-24";
+import { api, ApiError, streamAiChat } from "./api.js?v=20261213-25";
 import { initTheme } from "./theme.js?v=20261213-21";
 import { TaskStreamManager } from "./stream.js?v=20261213-21";
 import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-21";
@@ -19,9 +19,11 @@ import {
   renderEnvChips,
   renderInputCard,
   renderProjectHistory,
+  renderRecommendations,
+  renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-24";
+} from "./render.js?v=20261213-25";
 
 const state = {
   sessions: [],
@@ -67,6 +69,12 @@ const state = {
     data: null,
     collapsed: new Set(),
     seq: 0,
+  },
+  recommendations: {
+    loading: false,
+    error: "",
+    data: null,
+    loaded: false,
   },
   system: null,
   settings: null,
@@ -392,7 +400,11 @@ function renderInput() {
 
 /* ---------------- 视图切换与项目展示 ---------------- */
 
-const VIEW_HOSTS = { workbench: "workbenchView", projects: "projectsView" };
+const VIEW_HOSTS = {
+  workbench: "workbenchView",
+  projects: "projectsView",
+  recommendations: "recommendView",
+};
 
 /** 进入项目展示页时预填的仓库：会话草稿 > 展开任务 > 会话最近任务。 */
 function currentOverviewRepo() {
@@ -580,10 +592,58 @@ async function deleteProjectHistory(summaryId) {
       refreshAiContext();
     }
     renderProjectHistoryArea();
+    invalidateRecommendations();
     showToast("已删除历史总结", "ok");
   } catch (error) {
     showToast(error.message || "删除历史总结失败", "error");
   }
+}
+
+/* ---------------- 项目推荐 ---------------- */
+
+function renderRecommendArea() {
+  const host = document.getElementById("recommendList");
+  if (!host) return;
+  const reco = state.recommendations;
+  host.innerHTML = renderRecommendations(reco.data?.items || [], {
+    loading: reco.loading,
+    error: reco.error,
+    reason: reco.data?.reason,
+  });
+  const profileHost = document.getElementById("recommendProfile");
+  if (profileHost) {
+    profileHost.innerHTML =
+      reco.data && !reco.loading && !reco.error
+        ? renderRecommendProfile(reco.data.profile)
+        : "";
+  }
+}
+
+/** 拉取推荐：进入视图时按需加载，刷新按钮强制绕过服务端缓存 */
+async function loadRecommendations(options = {}) {
+  const reco = state.recommendations;
+  if (reco.loading) return;
+  if (reco.loaded && !options.refresh) return;
+  reco.loading = true;
+  reco.error = "";
+  renderRecommendArea();
+  try {
+    const payload = await api.getRecommendations({ limit: 6, refresh: Boolean(options.refresh) });
+    reco.data = payload.data;
+    reco.loaded = true;
+  } catch (error) {
+    reco.data = null;
+    reco.loaded = false;
+    reco.error = error.message || "推荐加载失败";
+  } finally {
+    reco.loading = false;
+    renderRecommendArea();
+  }
+}
+
+/** 历史数据变化后让推荐失效，下次进入视图重新计算 */
+function invalidateRecommendations() {
+  state.recommendations.loaded = false;
 }
 
 /* ---------------- AI 对话面板 ---------------- */
@@ -1373,7 +1433,7 @@ function autosizeAiInput() {
 }
 
 function setView(view, options = {}) {
-  const next = view === "projects" ? "projects" : "workbench";
+  const next = VIEW_HOSTS[view] ? view : "workbench";
   state.view = next;
   Object.entries(VIEW_HOSTS).forEach(([key, hostId]) => {
     document.getElementById(hostId)?.classList.toggle("hidden", key !== next);
@@ -1384,6 +1444,11 @@ function setView(view, options = {}) {
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
+  if (next === "recommendations") {
+    setAiOpen(false);
+    loadRecommendations();
+    return;
+  }
   if (next !== "projects") {
     setAiOpen(false);
     return;
@@ -1455,6 +1520,7 @@ async function generateProject(options = {}) {
     });
     // 后端已写入历史，刷新列表并选中刚生成的仓库
     loadProjectHistory({ selectFullName: payload.data.full_name });
+    invalidateRecommendations();
     refreshAiContext();
   } catch (error) {
     if (seq !== overviewRequestSeq) return;
@@ -1848,6 +1914,7 @@ async function submitTask() {
     showToast(`任务已创建${sessionTitle ? `（${sessionTitle}）` : ""}`, "ok");
     // 新会话/新任务会改变会话顺序，回到折叠态以保证新条目出现在可见区域
     state.sessionListExpanded = false;
+    invalidateRecommendations();
     await Promise.all([loadSessions(), refreshSessionSummary(sessionId)]);
     refreshTaskDetail(newTask.id, true);
   } catch (error) {
@@ -2163,6 +2230,8 @@ function bindEvents() {
       setView(target.dataset.view);
     } else if (action === "generate-project") {
       await generateProject();
+    } else if (action === "refresh-recommendations") {
+      await loadRecommendations({ refresh: true });
     } else if (action === "open-project-history") {
       await openProjectSummary(target.dataset.id);
     } else if (action === "toggle-project-history") {

@@ -93,6 +93,11 @@ export const api = {
     }),
   deleteProjectSummary: (summaryId) =>
     request("DELETE", `/api/v1/repos/summaries/${encodeURIComponent(summaryId)}`),
+  getRecommendations: ({ limit = 6, refresh = false } = {}) =>
+    request(
+      "GET",
+      `/api/v1/recommendations?limit=${encodeURIComponent(limit)}${refresh ? "&refresh=true" : ""}`,
+    ),
   getAiChatHistory: (repo, conversationId = null) =>
     request(
       "GET",

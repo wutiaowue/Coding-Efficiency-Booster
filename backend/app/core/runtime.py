@@ -16,6 +16,7 @@ from app.services.docker import DockerService
 from app.services.ai_chat import AiChatService
 from app.services.llm import LlmClient
 from app.services.preflight import PreflightService
+from app.services.recommendation import RecommendationService
 from app.services.repo_overview import RepoOverviewService
 from app.services.summary_llm import SummaryClient
 from app.services.workspace import WorkspaceService
@@ -32,6 +33,7 @@ class Runtime:
     preflight: PreflightService
     workspace: WorkspaceService
     repoOverview: RepoOverviewService
+    recommendation: RecommendationService
     docker: DockerService
     llm: LlmClient
     aiChat: AiChatService
@@ -76,6 +78,13 @@ def buildRuntime(settings: AppSettings) -> Runtime:
     )
     dockerService = DockerService(settings)
     aiChat = AiChatService(settings)
+    recommendation = RecommendationService(
+        store,
+        token=settings.github_token,
+        timeoutSec=settings.github_api_timeout_sec,
+        cacheTtlSec=settings.recommend_cache_ttl_sec,
+        queryLimit=settings.recommend_query_limit,
+    )
 
     contextBuilder = ContextBuilderAgent(llm)
     coder = CoderAgent(llm)
@@ -104,6 +113,7 @@ def buildRuntime(settings: AppSettings) -> Runtime:
         preflight=preflight,
         workspace=workspace,
         repoOverview=repoOverview,
+        recommendation=recommendation,
         docker=dockerService,
         llm=llm,
         aiChat=aiChat,

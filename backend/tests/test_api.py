@@ -596,7 +596,6 @@ def test_session_pin_api(client, keyFactory):
 def test_project_summary_pin_and_delete_api(client, keyFactory):
     runtime = client.app.state.runtime
     record = runtime.store.saveProjectSummary(dict(AI_OVERVIEW))
-
     pinned = client.patch(
         f"/api/v1/repos/summaries/{record['id']}",
         json={"pinned": True},
@@ -630,3 +629,59 @@ def test_project_summary_pin_and_delete_api(client, keyFactory):
         headers={"Idempotency-Key": keyFactory()},
     )
     assert missingPin.status_code == 404
+
+def test_recommendations_api(client, monkeypatch):
+    runtime = client.app.state.runtime
+    monkeypatch.setattr(
+        runtime.store,
+        "listHistorySignals",
+        lambda taskLimit=200, summaryLimit=50: {
+            "tasks": [
+                {
+                    "repo_url": "https://github.com/pallets/flask",
+                    "language": "python",
+                    "requirement": "新增推荐接口并补充 fastapi 测试",
+                }
+            ],
+            "summaries": [],
+        },
+    )
+    calls = []
+
+    def fakeFetch(url, token, timeout):
+        calls.append(url)
+        return (
+            {
+                "items": [
+                    {
+                        "full_name": "owner/recommended",
+                        "html_url": "https://github.com/owner/recommended",
+                        "language": "Python",
+                        "topics": ["flask"],
+                        "description": "推荐服务示例",
+                        "stargazers_count": 3200,
+                        "fork": False,
+                        "archived": False,
+                    }
+                ]
+            },
+            {},
+        )
+
+    monkeypatch.setattr(runtime.recommendation, "_fetchJson", fakeFetch)
+
+    response = client.get("/api/v1/recommendations?limit=6")
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["items"][0]["full_name"] == "owner/recommended"
+    assert data["items"][0]["match_score"] >= 45
+    assert data["items"][0]["repo_url"].startswith("https://github.com/")
+    assert data["reason"] is None
+    assert data["cached"] is False
+    assert data["profile"]["languages"][0]["name"] == "Python"
+    assert calls
+
+    cachedData = client.get("/api/v1/recommendations").json()["data"]
+    assert cachedData["cached"] is True
+
+    assert client.get("/api/v1/recommendations?limit=7").status_code == 422

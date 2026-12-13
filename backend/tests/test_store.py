@@ -452,3 +452,15 @@ def test_legacy_ai_messages_migrated_to_default_conversation(tmp_path):
     assert conversation["message_count"] == 2
     messages = migrated.listConversationMessages(conversation["id"], 10)
     assert [item["content"] for item in messages] == ["旧问题", "旧回答"]
+
+async def test_list_history_signals(tmp_path):
+    store = makeStore(tmp_path)
+    session = await store.createSession()
+    await store.addTask(session.id, makeTask(session.id, "新增推荐接口并补充测试"))
+    store.saveProjectSummary(makeOverview())
+
+    signals = store.listHistorySignals()
+    assert signals["tasks"][0]["repo_url"].endswith("pallets/click")
+    assert "新增推荐接口" in signals["tasks"][0]["requirement"]
+    assert signals["summaries"][0]["full_name"] == "octocat/Hello-World"
+    assert signals["summaries"][0]["topics"] == []

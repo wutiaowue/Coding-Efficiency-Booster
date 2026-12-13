@@ -18,6 +18,8 @@ tags:
     description: 会话与草稿
   - name: Tasks
     description: 任务与 SSE 事件
+  - name: Recommendations
+    description: 基于历史项目的个性化项目推荐
 
 paths:
   /api/v1/health:
@@ -679,6 +681,72 @@ paths:
           $ref: "#/components/responses/Conflict"
         "500":
           $ref: "#/components/responses/InternalError"
+
+  /api/v1/recommendations:
+    get:
+      tags: [Recommendations]
+      summary: 个性化项目推荐
+      description: |
+        汇总工作台任务与项目展示历史中的主语言、GitHub topics 与需求关键词形成技术画像，
+        再用 GitHub `GET /search/repositories` 检索公开项目并按匹配度打分；主语言维度做多样性约束。
+        无历史时返回 `reason=NO_HISTORY`，有历史但无达标匹配时返回 `reason=NO_MATCH`。
+        GitHub 限流/不可用时返回 429/503，由前端展示错误态与重试。
+      operationId: listRecommendations
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: 返回条数上限，最多 6 条
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 6
+            default: 6
+        - name: refresh
+          in: query
+          required: false
+          description: true 时跳过服务端缓存重新检索
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: 推荐列表与技术画像
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecommendationResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          description: GitHub 接口限流
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: GITHUB_RATE_LIMITED
+                message: GitHub 接口触发限流，请稍后重试（配置 GITHUB_TOKEN 可提升限额）
+                details:
+                  repo: search
+                trace_id: trc_01H...
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: GitHub 接口不可用
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: GITHUB_UNAVAILABLE
+                message: GitHub 接口暂不可用，请稍后重试
+                details:
+                  repo: search
+                trace_id: trc_01H...
 
   /api/v1/ai/chat/history:
     get:
@@ -1518,6 +1586,94 @@ components:
         pinned:
           type: boolean
           description: true 置顶，false 取消置顶
+
+    RecommendationItem:
+      type: object
+      required: [id, full_name, repo_url, match_score, match_reason]
+      properties:
+        id:
+          type: string
+          example: owner/repo
+        full_name:
+          type: string
+          example: kestra-io/kestra
+        repo_url:
+          type: string
+          format: uri
+        description:
+          type: string
+          nullable: true
+        language:
+          type: string
+          nullable: true
+          example: Java
+        stars:
+          type: integer
+          minimum: 0
+        topics:
+          type: array
+          items:
+            type: string
+        match_score:
+          type: integer
+          minimum: 0
+          maximum: 99
+          description: 匹配度（0–99），由主语言、topics、需求关键词与关注度加权
+        match_reason:
+          type: string
+          description: 匹配说明，例如「主语言 Python 与历史项目一致（5 次）；共同主题：mcp」
+
+    RecommendationProfile:
+      type: object
+      properties:
+        languages:
+          type: array
+          items:
+            type: object
+            required: [name, count]
+            properties:
+              name:
+                type: string
+              count:
+                type: integer
+        topics:
+          type: array
+          items:
+            type: string
+        keywords:
+          type: array
+          items:
+            type: string
+
+    RecommendationData:
+      type: object
+      required: [items, profile, cached, generated_at]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecommendationItem"
+        profile:
+          $ref: "#/components/schemas/RecommendationProfile"
+        reason:
+          type: string
+          nullable: true
+          enum: [NO_HISTORY, NO_MATCH]
+          description: 空结果原因；有推荐时为 null
+        cached:
+          type: boolean
+        generated_at:
+          type: string
+          format: date-time
+
+    RecommendationResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/RecommendationData"
+        trace_id:
+          type: string
 
     ProjectSummaryDetailResponse:
       type: object

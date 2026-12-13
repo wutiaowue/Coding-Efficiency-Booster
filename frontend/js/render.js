@@ -564,3 +564,96 @@ export function renderProjectHistory(items = [], activeId = null, options = {}) 
     : "";
   return `${headHtml}${extraHtml}`;
 }
+
+const RECOMMEND_LIMIT = 6;
+const RECOMMEND_URL_PATTERN = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const RECOMMEND_NAME_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/** 只接受合法的 GitHub 仓库地址，避免把不可信内容写进 href */
+function recommendHref(item) {
+  const url = String(item?.repo_url || "");
+  if (RECOMMEND_URL_PATTERN.test(url)) return url;
+  const name = String(item?.full_name || "");
+  if (RECOMMEND_NAME_PATTERN.test(name)) return `https://github.com/${name}`;
+  return "";
+}
+
+function renderRecommendCard(item) {
+  const href = recommendHref(item);
+  const tags = [item.language, ...(item.topics || [])]
+    .filter(Boolean)
+    .slice(0, 4)
+    .map((tag) => `<span class="recommend-tag">${escapeHtml(tag)}</span>`)
+    .join("");
+  const score = Math.max(0, Math.min(99, Number(item.match_score) || 0));
+  const body = `
+      <span class="recommend-card-head">
+        <span class="recommend-name">${escapeHtml(item.full_name)}</span>
+        <span class="recommend-score">匹配 ${score}%</span>
+      </span>
+      <span class="recommend-desc">${escapeHtml(item.description || "暂无简介")}</span>
+      <span class="recommend-tags">${tags || '<span class="recommend-tag">未标注技术栈</span>'}</span>
+      <span class="recommend-reason">${escapeHtml(item.match_reason || "技术方向与历史项目相近")}</span>
+      <span class="recommend-foot"><span>★ ${formatCount(item.stars)}</span><span>GitHub</span></span>`;
+  if (!href) {
+    return `<article class="recommend-card">${body}</article>`;
+  }
+  return `<article class="recommend-card"><a class="recommend-card-link" href="${escapeHtml(href)}" target="_blank" rel="noreferrer">${body}</a></article>`;
+}
+
+function renderRecommendSkeleton() {
+  const cards = Array.from(
+    { length: RECOMMEND_LIMIT },
+    () => `
+      <article class="recommend-card is-skeleton" aria-hidden="true">
+        <span class="repo-skeleton-line w70"></span>
+        <span class="repo-skeleton-line w95"></span>
+        <span class="repo-skeleton-line w95"></span>
+        <span class="repo-skeleton-line w70"></span>
+      </article>`,
+  ).join("");
+  return `<div class="recommend-list" aria-busy="true">${cards}</div>`;
+}
+
+/**
+ * 项目推荐列表：加载态 / 异常态 / 空态 / 卡片列表。
+ * @param {Array} items 推荐项目，字段见 GET /api/v1/recommendations
+ * @param {{loading?: boolean, error?: string, reason?: string}} options
+ */
+export function renderRecommendations(items = [], options = {}) {
+  if (options.loading) return renderRecommendSkeleton();
+  if (options.error) {
+    return `
+      <div class="recommend-state error">
+        <span class="recommend-state-title">推荐加载失败</span>
+        <span>${escapeHtml(options.error)}</span>
+        <button class="btn btn-small" type="button" data-action="refresh-recommendations">重试</button>
+      </div>`;
+  }
+  if (!items.length) {
+    const text =
+      options.reason === "NO_HISTORY"
+        ? "还没有可分析的历史项目。先到「工作台」发起一个任务，或在「项目展示」生成一次总结，推荐会随历史自动更新。"
+        : "暂未匹配到合适的项目。补充更多历史任务后再试，或点击「刷新推荐」重新检索。";
+    return `
+      <div class="recommend-state">
+        <span class="recommend-state-title">暂无推荐</span>
+        <span>${text}</span>
+      </div>`;
+  }
+  return `<div class="recommend-list">${items
+    .slice(0, RECOMMEND_LIMIT)
+    .map((item) => renderRecommendCard(item))
+    .join("")}</div>`;
+}
+
+/** 推荐依据：把画像里的语言、主题与关键词展示成一行，便于用户理解匹配逻辑 */
+export function renderRecommendProfile(profile) {
+  if (!profile) return "";
+  const languages = (profile.languages || [])
+    .slice(0, 3)
+    .map((item) => `${item.name} ×${item.count}`);
+  const tags = [...languages, ...(profile.topics || []).slice(0, 3), ...(profile.keywords || []).slice(0, 3)];
+  if (!tags.length) return "";
+  return `匹配依据：${tags.map((tag) => escapeHtml(String(tag))).join(" · ")}`;
+}

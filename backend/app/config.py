@@ -73,6 +73,10 @@ class AppSettings(BaseSettings):
     # 项目总结（模型生成）缓存（秒），默认 24 小时：避免每次刷新都调用模型
     repo_overview_description_ttl_sec: int = Field(default=86400, ge=0, le=604800)
 
+    # 项目推荐：GitHub 检索结果缓存与每轮检索式数量
+    recommend_cache_ttl_sec: int = Field(default=600, ge=0, le=86400)
+    recommend_query_limit: int = Field(default=3, ge=1, le=5)
+
     # 硅基流动（OpenAI 兼容）：用于仓库「项目总结」，未配置则降级为元数据摘要
     siliconflow_api_key: str = ""
     siliconflow_base_url: str = "https://api.siliconflow.cn/v1"

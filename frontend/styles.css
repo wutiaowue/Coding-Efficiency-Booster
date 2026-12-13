@@ -1071,6 +1071,128 @@ body.sidebar-resizing * {
   white-space: nowrap;
 }
 
+/* ============ 项目推荐 ============ */
+.recommend-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.recommend-profile {
+  min-height: 14px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--faint);
+}
+.recommend-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+  gap: 12px;
+}
+.recommend-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  transition: border-color var(--transition), transform var(--transition);
+}
+.recommend-card:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+.recommend-card-link {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px 16px;
+  color: inherit;
+  text-decoration: none;
+}
+.recommend-card-link:hover .recommend-name { color: var(--accent-strong); }
+.recommend-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.recommend-name {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  word-break: break-all;
+  transition: color var(--transition);
+}
+.recommend-score {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+.recommend-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.recommend-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.recommend-tag {
+  padding: 1px 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+.recommend-reason {
+  border-top: 1px dashed var(--line-soft);
+  padding-top: 7px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--faint);
+}
+.recommend-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+.recommend-card.is-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-style: dashed;
+}
+.recommend-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 32px 20px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+.recommend-state-title { font-weight: 650; color: var(--ink); }
+.recommend-state.error { border-color: color-mix(in srgb, var(--red) 35%, var(--line)); }
+.recommend-state.error .recommend-state-title { color: var(--red); }
+
 /* 左右两栏：左栏地址输入 + 历史总结记录，右栏总结内容 */
 .projects-layout {
   display: grid;

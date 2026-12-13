@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <title>编码提效助手</title>
-  <link rel="stylesheet" href="./styles.css?v=20261213-10" />
+  <link rel="stylesheet" href="./styles.css?v=20261213-12" />
 </head>
 <body>
   <div class="app-shell">
@@ -100,7 +100,10 @@
               <section class="projects-detail" aria-label="总结内容">
                 <div class="projects-detail-head">
                   <span class="projects-detail-title">总结内容</span>
-                  <span class="projects-detail-hint" id="projectDetailHint">点击左侧历史记录可快速回看</span>
+                  <div class="projects-detail-actions">
+                    <span class="projects-detail-hint" id="projectDetailHint">点击左侧历史记录可快速回看</span>
+                    <button class="btn btn-ai" id="aiOpenBtn" type="button" data-action="open-ai" disabled>问 AI</button>
+                  </div>
                 </div>
                 <div id="projectCardHost" class="project-card-host"></div>
               </section>
@@ -156,6 +159,38 @@
 
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=20261213-11"></script>
+  <aside class="ai-panel" id="aiPanel" aria-label="AI 对话面板" aria-hidden="true">
+    <header class="ai-head">
+      <div class="ai-head-main">
+        <div class="ai-title">问 AI</div>
+        <div class="ai-sub" id="aiRepoLabel">未选择项目</div>
+      </div>
+      <button class="ai-close" id="aiCloseBtn" type="button" aria-label="收起 AI 面板">×</button>
+    </header>
+
+    <div class="ai-quick" role="group" aria-label="快捷提问">
+      <button class="ai-chip" type="button" data-action="ai-quick" data-prompt="请用 3 句话总结这个项目的定位、核心能力和适用场景。">总结</button>
+      <button class="ai-chip" type="button" data-action="ai-quick" data-prompt="请解释我引用的这段内容在项目中的含义与作用。">解释</button>
+      <button class="ai-chip" type="button" data-action="ai-quick" data-prompt="请润色我引用的这段内容，使其更清晰、专业。">润色</button>
+    </div>
+
+    <div class="ai-messages" id="aiMessages"></div>
+
+    <div class="ai-quotes hidden" id="aiQuotes"></div>
+    <div class="ai-files hidden" id="aiFiles"></div>
+
+    <div class="ai-compose">
+      <textarea id="aiInput" rows="3" maxlength="8000" placeholder="就当前项目提问；在页面中拖拽选中内容可自动引用…"></textarea>
+      <div class="ai-compose-bar">
+        <button class="ai-attach" id="aiAttachBtn" type="button" title="上传文件：文本、代码、Word 文档、图片">＋ 附件</button>
+        <input type="file" id="aiFileInput" multiple hidden
+          accept=".txt,.md,.markdown,.json,.csv,.yaml,.yml,.log,.xml,.html,.py,.js,.ts,.jsx,.tsx,.vue,.java,.go,.rs,.c,.cpp,.h,.cs,.php,.rb,.kt,.swift,.sh,.sql,.ini,.toml,.cfg,.docx,.png,.jpg,.jpeg,.webp,.gif" />
+        <span class="ai-compose-hint" id="aiComposeHint">Enter 发送 · Shift+Enter 换行</span>
+        <button class="ai-send" id="aiSendBtn" type="button">发送</button>
+      </div>
+    </div>
+  </aside>
+
+  <script type="module" src="./js/app.js?v=20261213-12"></script>
 </body>
 </html>

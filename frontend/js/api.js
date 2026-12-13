@@ -83,8 +83,85 @@ export const api = {
     request("GET", `/api/v1/repos/summaries?limit=${encodeURIComponent(limit)}`),
   getProjectSummary: (summaryId) =>
     request("GET", `/api/v1/repos/summaries/${encodeURIComponent(summaryId)}`),
+  getAiChatHistory: (repo) =>
+    request("GET", `/api/v1/ai/chat/history?repo=${encodeURIComponent(repo)}`),
   stopTask: (taskId) =>
     request("POST", `/api/v1/tasks/${encodeURIComponent(taskId)}/stop`, { body: {} }),
   rerunTask: (taskId) =>
     request("POST", `/api/v1/tasks/${encodeURIComponent(taskId)}/rerun`, { body: {} }),
 };
+
+/**
+ * AI 对话流式请求：POST + text/event-stream。
+ * @param {object} payload 请求体（repo / content / quotes / attachments）
+ * @param {{onEvent?: (type: string, data: object) => void, signal?: AbortSignal}} options
+ */
+export async function streamAiChat(payload, options = {}) {
+  let response;
+  try {
+    response = await fetch("/api/v1/ai/chat/stream", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": newIdempotencyKey(),
+      },
+      body: JSON.stringify(payload),
+      signal: options.signal,
+    });
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+    throw new ApiError(0, "NETWORK_ERROR", "AI 请求失败，请确认服务仍在运行", null);
+  }
+  if (!response.ok) {
+    let errorPayload = null;
+    try {
+      errorPayload = JSON.parse(await response.text());
+    } catch (error) {
+      errorPayload = null;
+    }
+    throw new ApiError(
+      response.status,
+      errorPayload?.code || "HTTP_ERROR",
+      errorPayload?.message || `AI 请求失败（${response.status}）`,
+      errorPayload?.details || null,
+    );
+  }
+  if (!response.body) {
+    throw new ApiError(0, "STREAM_UNSUPPORTED", "当前浏览器不支持流式响应", null);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const dispatch = (raw) => {
+    const eventLine = raw.split("\n").find((line) => line.startsWith("event:"));
+    const dataLines = raw
+      .split("\n")
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trimStart());
+    if (!eventLine || !dataLines.length) return;
+    let data = null;
+    try {
+      data = JSON.parse(dataLines.join("\n"));
+    } catch (error) {
+      return;
+    }
+    options.onEvent?.(eventLine.slice(6).trim(), data);
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r/g, "");
+      let index = buffer.indexOf("\n\n");
+      while (index >= 0) {
+        const chunk = buffer.slice(0, index);
+        buffer = buffer.slice(index + 2);
+        if (chunk.trim()) dispatch(chunk);
+        index = buffer.indexOf("\n\n");
+      }
+    }
+    if (buffer.trim()) dispatch(buffer);
+  } finally {
+    reader.releaseLock();
+  }
+}

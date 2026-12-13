@@ -92,6 +92,22 @@ CREATE TABLE IF NOT EXISTS project_summaries (
 
 CREATE INDEX IF NOT EXISTS idx_project_summaries_updated
     ON project_summaries (updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS ai_messages (
+    id TEXT PRIMARY KEY,
+    repo_slug TEXT NOT NULL,
+    repo_full_name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    quotes_json TEXT NOT NULL DEFAULT '[]',
+    attachments_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'done',
+    error TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_messages_repo
+    ON ai_messages (repo_slug, created_at);
 """
 
 

@@ -13,6 +13,7 @@ from app.core.events import TaskEventBus
 from app.core.task_logging import TaskLogSink
 from app.core.task_manager import TaskManager
 from app.services.docker import DockerService
+from app.services.ai_chat import AiChatService
 from app.services.llm import LlmClient
 from app.services.preflight import PreflightService
 from app.services.repo_overview import RepoOverviewService
@@ -33,6 +34,7 @@ class Runtime:
     repoOverview: RepoOverviewService
     docker: DockerService
     llm: LlmClient
+    aiChat: AiChatService
     contextBuilder: ContextBuilderAgent
     coder: CoderAgent
     verifier: VerifierAgent
@@ -73,6 +75,7 @@ def buildRuntime(settings: AppSettings) -> Runtime:
         summaryTtlSec=settings.repo_overview_description_ttl_sec,
     )
     dockerService = DockerService(settings)
+    aiChat = AiChatService(settings)
 
     contextBuilder = ContextBuilderAgent(llm)
     coder = CoderAgent(llm)
@@ -103,6 +106,7 @@ def buildRuntime(settings: AppSettings) -> Runtime:
         repoOverview=repoOverview,
         docker=dockerService,
         llm=llm,
+        aiChat=aiChat,
         contextBuilder=contextBuilder,
         coder=coder,
         verifier=verifier,

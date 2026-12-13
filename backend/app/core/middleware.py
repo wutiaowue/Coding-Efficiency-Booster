@@ -175,8 +175,16 @@ class IdempotencyMiddleware:
             )
             return
 
+        bodyConsumed = False
+
         async def receiveWrapper() -> dict[str, Any]:
-            return {"type": "http.request", "body": body, "more_body": False}
+            # 流式响应会持续调用 receive 等待连接断开；请求体只能返回一次，
+            # 否则会变成忙循环并阻塞 SSE 推送
+            nonlocal bodyConsumed
+            if not bodyConsumed:
+                bodyConsumed = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
 
         responseState: dict[str, Any] = {"status": 0, "headers": [], "body": b""}
 

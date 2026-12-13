@@ -79,6 +79,19 @@ class AppSettings(BaseSettings):
     siliconflow_model: str = "Qwen/Qwen3-8B"
     siliconflow_timeout_sec: int = Field(default=45, ge=5, le=120)
 
+    # AI 对话（「项目展示」右侧面板）：默认复用 DeepSeek（deepseek-flash），
+    # 通过 AI_CHAT_PROVIDER / AI_CHAT_MODEL 可切换其他 OpenAI 兼容模型
+    ai_chat_provider: str = "deepseek"
+    ai_chat_model: str = ""
+    ai_chat_temperature: float = Field(default=0.6, ge=0, le=2)
+    ai_chat_max_tokens: int = Field(default=1800, ge=256, le=8192)
+    ai_chat_timeout_sec: int = Field(default=120, ge=10, le=300)
+    ai_chat_history_limit: int = Field(default=100, ge=10, le=200)
+    ai_chat_context_messages: int = Field(default=12, ge=2, le=40)
+    ai_chat_max_message_chars: int = Field(default=8000, ge=100, le=20000)
+    ai_chat_max_attachments: int = Field(default=5, ge=1, le=5)
+    ai_chat_max_attachment_chars: int = Field(default=20000, ge=1000, le=60000)
+
     @model_validator(mode="after")
     def checkTimeoutConsistency(self) -> "AppSettings":
         if self.task_timeout_sec < self.container_timeout_sec:

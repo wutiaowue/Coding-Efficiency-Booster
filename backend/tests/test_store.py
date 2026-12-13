@@ -121,3 +121,47 @@ def test_project_summary_history_rejects_missing_name(tmp_path):
     store = makeStore(tmp_path)
     with pytest.raises(ApiError):
         store.saveProjectSummary({"description": "缺少仓库标识"})
+
+
+def test_project_summary_by_slug(tmp_path):
+    store = makeStore(tmp_path)
+    store.saveProjectSummary(makeOverview())
+    payload = store.getProjectSummaryBySlug("octocat/hello-world")
+    assert payload is not None
+    assert payload["full_name"] == "octocat/Hello-World"
+    assert store.getProjectSummaryBySlug("octocat/missing") is None
+
+
+def test_ai_messages_append_order_and_trim(tmp_path):
+    store = makeStore(tmp_path)
+    store.appendAiMessage("octocat/hello-world", "octocat/Hello-World", "user", "第一个问题")
+    store.appendAiMessage(
+        "octocat/hello-world",
+        "octocat/Hello-World",
+        "assistant",
+        "第一个回答",
+    )
+    store.appendAiMessage(
+        "octocat/hello-world",
+        "octocat/Hello-World",
+        "user",
+        "第二个问题",
+        quotes=["引用片段"],
+        attachments=[{"name": "a.py", "kind": "text", "size": 12, "text": "print(1)"}],
+    )
+
+    messages = store.listAiMessages("octocat/hello-world", 10)
+    assert [item["role"] for item in messages] == ["user", "assistant", "user"]
+    assert messages[0]["content"] == "第一个问题"
+    assert messages[2]["quotes"] == ["引用片段"]
+    assert messages[2]["attachments"][0]["text"] == "print(1)"
+
+    # 只保留最近 2 条
+    store.trimAiMessages("octocat/hello-world", 2)
+    trimmed = store.listAiMessages("octocat/hello-world", 10)
+    assert [item["content"] for item in trimmed] == ["第一个回答", "第二个问题"]
+
+    # 不同仓库互不影响
+    store.appendAiMessage("pallets/flask", "pallets/flask", "user", "另一个仓库")
+    assert len(store.listAiMessages("octocat/hello-world", 10)) == 2
+    assert len(store.listAiMessages("pallets/flask", 10)) == 1

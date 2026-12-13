@@ -578,6 +578,83 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/ai/chat/history:
+    get:
+      tags: [AI]
+      summary: AI 对话历史
+      description: |
+        按仓库（owner/repo）返回最近 100 条对话消息，供「问 AI」面板恢复上下文。
+        附件只返回名称/类型/大小等元信息，不回传正文与图片 data URL。
+      operationId: getAiChatHistory
+      parameters:
+        - name: repo
+          in: query
+          required: true
+          description: owner/repo 或 GitHub 仓库地址
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 200
+      responses:
+        "200":
+          description: 对话历史
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AiChatHistoryResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/ai/chat/stream:
+    post:
+      tags: [AI]
+      summary: AI 对话流式回复
+      description: |
+        发送用户问题并以 SSE 流式返回回复，事件依次为 start / delta / done / error。
+        回复完成后写入本地 SQLite，按仓库只保留最近 100 条消息。
+      operationId: streamAiChat
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AiChatStreamRequest"
+      responses:
+        "200":
+          description: SSE 事件流
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          description: 未配置 AI 对话模型
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: AI_CHAT_NOT_CONFIGURED
+                message: AI 对话模型未配置，请在 backend/.env 中配置 DEEPSEEK_API_KEY
+                details:
+                  provider: deepseek
+                trace_id: trc_01H...
+        "500":
+          $ref: "#/components/responses/InternalError"
+
 components:
   securitySchemes: {}
 
@@ -1254,6 +1331,129 @@ components:
           $ref: "#/components/schemas/RepoOverview"
         trace_id:
           type: string
+
+    AiChatAttachmentMeta:
+      type: object
+      required: [name, kind]
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [text, image, document]
+        size:
+          type: integer
+          minimum: 0
+
+    AiChatMessage:
+      type: object
+      required: [id, role, content, status, created_at]
+      properties:
+        id:
+          type: string
+          example: aim_007b24bba10646f8b4071d029b1dba6c
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+        quotes:
+          type: array
+          items:
+            type: string
+        attachments:
+          type: array
+          items:
+            $ref: "#/components/schemas/AiChatAttachmentMeta"
+        status:
+          type: string
+          enum: [done, error]
+        error:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    AiChatHistoryData:
+      type: object
+      required: [repo, model, provider, configured, messages]
+      properties:
+        repo:
+          type: string
+        model:
+          type: string
+          example: deepseek-flash
+        provider:
+          type: string
+          enum: [deepseek, siliconflow]
+        configured:
+          type: boolean
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/AiChatMessage"
+
+    AiChatHistoryResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/AiChatHistoryData"
+        trace_id:
+          type: string
+
+    AiAttachmentPayload:
+      type: object
+      required: [name, kind]
+      properties:
+        name:
+          type: string
+          maxLength: 200
+        kind:
+          type: string
+          enum: [text, image, document]
+        size:
+          type: integer
+          minimum: 0
+          maximum: 10485760
+        text:
+          type: string
+          nullable: true
+          maxLength: 60000
+          description: 文本/文档正文（文本类单文件截断到 20000 字）
+        file_base64:
+          type: string
+          nullable: true
+          description: .docx 文件 Base64，由后端标准库解析正文
+        data_url:
+          type: string
+          nullable: true
+          description: 图片 data:image/... data URL
+          maxLength: 8000000
+
+    AiChatStreamRequest:
+      type: object
+      required: [repo, content]
+      properties:
+        repo:
+          type: string
+          minLength: 3
+          maxLength: 200
+        content:
+          type: string
+          maxLength: 8000
+        quotes:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            maxLength: 4000
+        attachments:
+          type: array
+          maxItems: 5
+          items:
+            $ref: "#/components/schemas/AiAttachmentPayload"
 
     StageState:
       type: object

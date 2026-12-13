@@ -338,3 +338,33 @@ class ProjectSummaryListResponse(BaseModel):
 class ProjectSummaryDetailResponse(BaseModel):
     data: RepoOverview
     trace_id: str
+
+
+class AiChatAttachmentMeta(BaseModel):
+    name: str
+    kind: str
+    size: int = 0
+
+
+class AiChatMessage(BaseModel):
+    id: str
+    role: str
+    content: str
+    quotes: list[str] = Field(default_factory=list)
+    attachments: list[AiChatAttachmentMeta] = Field(default_factory=list)
+    status: str = "done"
+    error: str | None = None
+    created_at: str
+
+
+class AiChatHistoryData(BaseModel):
+    repo: str
+    model: str
+    provider: str
+    configured: bool
+    messages: list[AiChatMessage]
+
+
+class AiChatHistoryResponse(BaseModel):
+    data: AiChatHistoryData
+    trace_id: str

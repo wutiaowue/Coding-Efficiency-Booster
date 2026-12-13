@@ -223,6 +223,191 @@ def test_project_summary_history_api(client):
     assert missing.status_code == 404
     assert missing.json()["code"] == "NOT_FOUND"
 
+
+class FakeAiChat:
+    """仅实现流式对话接口的模型替身。"""
+
+    def __init__(self, deltas=None, error=None, configured=True):
+        self.provider = "deepseek"
+        self.model = "deepseek-flash"
+        self.configured = configured
+        self.deltas = deltas or []
+        self.error = error
+        self.messages = []
+
+    async def streamReply(self, messages, *, temperature=None, maxTokens=None):
+        self.messages = messages
+        if self.error is not None:
+            raise self.error
+        for text in self.deltas:
+            yield text
+
+
+AI_OVERVIEW = {
+    "repo_url": "https://github.com/octocat/Hello-World",
+    "full_name": "octocat/Hello-World",
+    "name": "Hello-World",
+    "owner": "octocat",
+    "description": "示例仓库的中文定位。",
+    "summary": "## 项目概况\n用于演示的示例仓库。",
+    "summary_source": "llm",
+    "stars": 4067,
+    "forks": 7992,
+    "watchers": 1752,
+    "open_issues": 0,
+    "branches": {"count": 1, "approximate": False, "default_branch": "master", "note": None},
+    "language": "Python",
+    "license": None,
+    "topics": [],
+    "updated_at": "2026-12-12T12:18:04Z",
+    "pushed_at": None,
+    "created_at": None,
+    "archived": False,
+    "html_url": "https://github.com/octocat/Hello-World",
+    "fetched_at": "2026-12-13T08:00:00Z",
+    "cached": False,
+}
+
+
+def test_ai_chat_stream_and_history(client, keyFactory):
+    runtime = client.app.state.runtime
+    runtime.store.saveProjectSummary(dict(AI_OVERVIEW))
+    runtime.aiChat = FakeAiChat(["你好", "，这是回答"])
+
+    response = client.post(
+        "/api/v1/ai/chat/stream",
+        json={
+            "repo": "octocat/Hello-World",
+            "content": "这个项目是做什么的？",
+            "quotes": ["Flask 是一个轻量级框架"],
+            "attachments": [
+                {"name": "notes.txt", "kind": "text", "size": 10, "text": "附加说明"}
+            ],
+        },
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert response.status_code == 200
+    assert "event: start" in response.text
+    assert "event: delta" in response.text
+    assert "event: done" in response.text
+
+    system = runtime.aiChat.messages[0]
+    assert system["role"] == "system"
+    assert "octocat/Hello-World" in system["content"]
+    user = runtime.aiChat.messages[-1]
+    assert user["role"] == "user"
+    assert "引用内容" in user["content"]
+    assert "附加说明" in user["content"]
+
+    history = client.get("/api/v1/ai/chat/history?repo=octocat/Hello-World")
+    assert history.status_code == 200
+    data = history.json()["data"]
+    assert data["model"] == "deepseek-flash"
+    assert data["configured"] is True
+    assert [message["role"] for message in data["messages"]] == ["user", "assistant"]
+    assert data["messages"][0]["quotes"] == ["Flask 是一个轻量级框架"]
+    assert data["messages"][0]["attachments"] == [
+        {"name": "notes.txt", "kind": "text", "size": 10}
+    ]
+    assert "text" not in data["messages"][0]["attachments"][0]
+
+
+def test_ai_chat_image_attachment_is_multimodal(client, keyFactory):
+    runtime = client.app.state.runtime
+    runtime.aiChat = FakeAiChat(["收到图片"])
+    response = client.post(
+        "/api/v1/ai/chat/stream",
+        json={
+            "repo": "octocat/Hello-World",
+            "content": "这张截图说明了什么？",
+            "attachments": [
+                {
+                    "name": "shot.png",
+                    "kind": "image",
+                    "size": 100,
+                    "data_url": "data:image/png;base64,AAAA",
+                }
+            ],
+        },
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert response.status_code == 200
+    user = runtime.aiChat.messages[-1]
+    assert isinstance(user["content"], list)
+    assert user["content"][1] == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/png;base64,AAAA"},
+    }
+
+
+def test_ai_chat_stream_error_persists_error_message(client, keyFactory):
+    from app.services.ai_chat import AiChatError
+
+    runtime = client.app.state.runtime
+    runtime.aiChat = FakeAiChat(error=AiChatError("AI_CHAT_FAILED", "AI 模型调用失败"))
+    response = client.post(
+        "/api/v1/ai/chat/stream",
+        json={"repo": "octocat/Hello-World", "content": "你好"},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert response.status_code == 200
+    assert "event: error" in response.text
+
+    history = client.get("/api/v1/ai/chat/history?repo=octocat/Hello-World").json()["data"]
+    assert history["messages"][-1]["role"] == "assistant"
+    assert history["messages"][-1]["status"] == "error"
+    assert history["messages"][-1]["error"] == "AI 模型调用失败"
+
+
+def test_ai_chat_unconfigured_returns_503(client, keyFactory):
+    runtime = client.app.state.runtime
+    runtime.aiChat = FakeAiChat(configured=False)
+    response = client.post(
+        "/api/v1/ai/chat/stream",
+        json={"repo": "octocat/Hello-World", "content": "你好"},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert response.status_code == 503
+    assert response.json()["code"] == "AI_CHAT_NOT_CONFIGURED"
+
+
+def test_ai_chat_docx_attachment_is_parsed(client, keyFactory):
+    import base64
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>文档中的需求说明</w:t></w:r></w:p></w:body></w:document>",
+        )
+    runtime = client.app.state.runtime
+    runtime.aiChat = FakeAiChat(["收到文档"])
+    response = client.post(
+        "/api/v1/ai/chat/stream",
+        json={
+            "repo": "octocat/Hello-World",
+            "content": "根据文档总结需求",
+            "attachments": [
+                {
+                    "name": "需求.docx",
+                    "kind": "document",
+                    "size": 128,
+                    "file_base64": base64.b64encode(buffer.getvalue()).decode("ascii"),
+                }
+            ],
+        },
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert response.status_code == 200
+    user = runtime.aiChat.messages[-1]
+    assert "文档中的需求说明" in user["content"]
+
+
+def test_sessions_limit_validation(client):
     for badLimit in ("0", "101", "abc"):
         response = client.get(f"/api/v1/sessions?limit={badLimit}")
         assert response.status_code == 422

@@ -633,3 +633,96 @@ class SqliteStore:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
+
+    def getProjectSummaryBySlug(self, slug: str) -> dict[str, Any] | None:
+        """按仓库标识（小写）读取历史总结完整 payload，供 AI 对话注入项目上下文。"""
+        row = self._row(
+            "SELECT payload_json FROM project_summaries WHERE slug = ?", (slug.lower(),)
+        )
+        if row is None:
+            return None
+        payload = _load(row["payload_json"], None)
+        return payload if isinstance(payload, dict) else None
+
+    # ---------- AI 对话历史 ----------
+
+    def appendAiMessage(
+        self,
+        repoSlug: str,
+        repoFullName: str,
+        role: str,
+        content: str,
+        *,
+        quotes: list[str] | None = None,
+        attachments: list[dict[str, Any]] | None = None,
+        status: str = "done",
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        """写入一条 AI 对话消息；附件中的正文与图片 data URL 一并落库供后续上下文使用。"""
+        messageId = newId("aim")
+        now = utcNowIso()
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO ai_messages (id, repo_slug, repo_full_name, role, content,"
+                " quotes_json, attachments_json, status, error, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    messageId,
+                    repoSlug.lower(),
+                    repoFullName,
+                    role,
+                    content,
+                    _dump(quotes or []) or "[]",
+                    _dump(attachments or []) or "[]",
+                    status,
+                    error,
+                    now,
+                ),
+            )
+            self._commit()
+        return {
+            "id": messageId,
+            "role": role,
+            "content": content,
+            "quotes": list(quotes or []),
+            "attachments": list(attachments or []),
+            "status": status,
+            "error": error,
+            "created_at": now,
+        }
+
+    def listAiMessages(self, repoSlug: str, limit: int) -> list[dict[str, Any]]:
+        """按时间正序返回某仓库最近的对话消息（含完整附件信息，供上下文重建）。"""
+        rows = self._rows(
+            "SELECT * FROM (SELECT rowid AS _rowid, * FROM ai_messages WHERE repo_slug = ?"
+            " ORDER BY created_at DESC, _rowid DESC LIMIT ?)"
+            " ORDER BY created_at ASC, _rowid ASC",
+            (repoSlug.lower(), limit),
+        )
+        return [self._toAiMessage(row) for row in rows]
+
+    def trimAiMessages(self, repoSlug: str, keep: int) -> None:
+        """只保留某仓库最近 keep 条对话消息，避免历史无限增长。"""
+        with self._lock:
+            self._db.execute(
+                "DELETE FROM ai_messages WHERE repo_slug = ? AND id NOT IN ("
+                " SELECT id FROM ai_messages WHERE repo_slug = ?"
+                " ORDER BY created_at DESC, rowid DESC LIMIT ?)",
+                (repoSlug.lower(), repoSlug.lower(), keep),
+            )
+            self._commit()
+
+    @staticmethod
+    def _toAiMessage(row: sqlite3.Row) -> dict[str, Any]:
+        quotes = _load(row["quotes_json"], []) or []
+        attachments = _load(row["attachments_json"], []) or []
+        return {
+            "id": row["id"],
+            "role": row["role"],
+            "content": row["content"],
+            "quotes": quotes if isinstance(quotes, list) else [],
+            "attachments": attachments if isinstance(attachments, list) else [],
+            "status": row["status"],
+            "error": row["error"],
+            "created_at": row["created_at"],
+        }

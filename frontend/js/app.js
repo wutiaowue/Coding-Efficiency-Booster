@@ -1,8 +1,9 @@
-import { api, ApiError } from "./api.js?v=20261213-11";
-import { initTheme } from "./theme.js?v=20261213-11";
-import { TaskStreamManager } from "./stream.js?v=20261213-11";
-import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-11";
+import { api, ApiError, streamAiChat } from "./api.js?v=20261213-12";
+import { initTheme } from "./theme.js?v=20261213-12";
+import { TaskStreamManager } from "./stream.js?v=20261213-12";
+import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-12";
 import {
+  escapeHtml,
   formatTime,
   normalizeTask,
   renderBanner,
@@ -11,7 +12,7 @@ import {
   renderProjectHistory,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-11";
+} from "./render.js?v=20261213-12";
 
 const state = {
   sessions: [],
@@ -28,6 +29,20 @@ const state = {
     historyLoading: false,
     historyError: "",
     activeId: null,
+  },
+  ai: {
+    open: false,
+    repoName: "",
+    model: "",
+    configured: true,
+    messages: [],
+    loadingHistory: false,
+    historyError: "",
+    streaming: false,
+    abort: null,
+    quotes: [],
+    attachments: [],
+    lastPayload: null,
   },
   system: null,
   settings: null,
@@ -47,6 +62,8 @@ let searchSeq = 0;
 let confirmResolver = null;
 let overviewRequestSeq = 0;
 let historyRequestSeq = 0;
+let aiHistorySeq = 0;
+let aiRenderTimer = null;
 let projectCard = null;
 const refreshTimers = new Map();
 
@@ -248,6 +265,7 @@ async function openProjectSummary(summaryId) {
       error: "",
       refreshing: false,
     });
+    refreshAiContext();
   } catch (error) {
     if (seq !== overviewRequestSeq) return;
     Object.assign(state.projects, previous);
@@ -258,8 +276,596 @@ async function openProjectSummary(summaryId) {
       error: "",
       refreshing: false,
     });
+    refreshAiContext();
     showToast(error.message || "历史总结读取失败", "error");
   }
+}
+
+/* ---------------- AI 对话面板 ---------------- */
+
+const AI_TEXT_EXTENSIONS = new Set(
+  "txt md markdown json csv yaml yml log xml html py js ts jsx tsx vue java go rs c cpp h cs php rb kt swift sh sql ini toml cfg".split(
+    " ",
+  ),
+);
+const AI_IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
+const AI_MAX_FILES = 5;
+const AI_MAX_TEXT_BYTES = 2 * 1024 * 1024;
+const AI_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const AI_MAX_DOCX_BYTES = 5 * 1024 * 1024;
+const AI_TEXT_LIMIT = 20000;
+const AI_HIGHLIGHT_NAME = "ai-quote";
+let aiHighlight = null;
+
+function aiCurrentRepo() {
+  return state.projects.data?.full_name || "";
+}
+
+function setAiOpen(open) {
+  state.ai.open = open;
+  const panel = document.getElementById("aiPanel");
+  if (!panel) return;
+  panel.classList.toggle("open", open);
+  panel.setAttribute("aria-hidden", open ? "false" : "true");
+  const opener = document.getElementById("aiOpenBtn");
+  if (opener) opener.classList.toggle("active", open);
+  if (open) {
+    window.setTimeout(() => document.getElementById("aiInput")?.focus(), 240);
+  }
+}
+
+function toggleAiPanel() {
+  if (state.ai.open) setAiOpen(false);
+  else openAiPanel();
+}
+
+async function openAiPanel() {
+  const repo = aiCurrentRepo();
+  if (!repo) {
+    showToast("请先生成或选择项目总结后再问 AI", "error");
+    return;
+  }
+  refreshAiContext();
+  setAiOpen(true);
+  if (!state.ai.messages.length && !state.ai.loadingHistory) {
+    await loadAiHistory(repo);
+  }
+}
+
+function setAiButtonState() {
+  const button = document.getElementById("aiOpenBtn");
+  if (!button) return;
+  const hasRepo = Boolean(aiCurrentRepo());
+  button.disabled = !hasRepo;
+  button.title = hasRepo ? "基于当前项目总结向 AI 提问" : "请先生成或选择项目总结";
+}
+
+/** 项目切换时重置引用/附件并加载对应仓库的对话历史。 */
+function refreshAiContext() {
+  setAiButtonState();
+  const repo = aiCurrentRepo();
+  if (!repo) {
+    if (state.ai.open) setAiOpen(false);
+    state.ai.repoName = "";
+    updateAiRepoLabel();
+    return;
+  }
+  if (state.ai.repoName === repo) return;
+  state.ai.repoName = repo;
+  state.ai.model = "";
+  state.ai.messages = [];
+  state.ai.historyError = "";
+  clearAiQuotes();
+  clearAiAttachments();
+  updateAiRepoLabel();
+  if (state.ai.open) loadAiHistory(repo);
+}
+
+function updateAiRepoLabel() {
+  const label = document.getElementById("aiRepoLabel");
+  if (!label) return;
+  if (!state.ai.repoName) {
+    label.textContent = "未选择项目";
+    return;
+  }
+  label.textContent = state.ai.model
+    ? `${state.ai.repoName} · ${state.ai.model}`
+    : state.ai.repoName;
+}
+
+async function loadAiHistory(repo) {
+  const seq = ++aiHistorySeq;
+  state.ai.loadingHistory = true;
+  state.ai.historyError = "";
+  renderAiMessages();
+  try {
+    const payload = await api.getAiChatHistory(repo);
+    if (seq !== aiHistorySeq) return;
+    const data = payload.data || {};
+    state.ai.model = data.model || "";
+    state.ai.configured = data.configured !== false;
+    state.ai.messages = (data.messages || []).map(normalizeAiMessage);
+    updateAiRepoLabel();
+  } catch (error) {
+    if (seq !== aiHistorySeq) return;
+    state.ai.historyError = error.message || "对话历史加载失败";
+  } finally {
+    if (seq === aiHistorySeq) {
+      state.ai.loadingHistory = false;
+      renderAiMessages();
+    }
+  }
+}
+
+function normalizeAiMessage(message) {
+  return {
+    id: message.id || `ai_${Date.now()}`,
+    role: message.role === "assistant" ? "assistant" : "user",
+    content: String(message.content || ""),
+    quotes: Array.isArray(message.quotes) ? message.quotes : [],
+    attachments: Array.isArray(message.attachments) ? message.attachments : [],
+    status: message.status || "done",
+    error: message.error || null,
+    created_at: message.created_at || "",
+    streaming: false,
+  };
+}
+
+function renderAiMessages() {
+  const host = document.getElementById("aiMessages");
+  if (!host) return;
+  const ai = state.ai;
+  if (ai.loadingHistory && !ai.messages.length) {
+    host.innerHTML = '<div class="ai-empty">正在加载对话历史…</div>';
+    return;
+  }
+  if (ai.historyError && !ai.messages.length) {
+    host.innerHTML = `<div class="ai-empty">${escapeHtml(ai.historyError)}</div>`;
+    return;
+  }
+  if (!ai.messages.length) {
+    host.innerHTML =
+      '<div class="ai-empty">基于当前项目总结提问<br />拖拽选中页面内容可自动引用；支持上传文本 / 代码 / Word 文档 / 图片</div>';
+    return;
+  }
+  const nearBottom = host.scrollHeight - host.scrollTop - host.clientHeight < 80;
+  host.innerHTML = ai.messages.map(renderAiMessage).join("");
+  if (nearBottom) host.scrollTop = host.scrollHeight;
+}
+
+function renderAiMessage(message) {
+  const quotes = (message.quotes || [])
+    .map((quote) => `<div class="ai-quote-block">${escapeHtml(quote)}</div>`)
+    .join("");
+  const files = (message.attachments || [])
+    .map(
+      (file) =>
+        `<span class="ai-file-chip"><span class="name">${escapeHtml(file.name || "附件")}</span></span>`,
+    )
+    .join("");
+  const meta = [];
+  if (message.created_at) meta.push(escapeHtml(formatTime(message.created_at, true)));
+  if (message.role === "assistant") {
+    meta.push(
+      message.streaming
+        ? "生成中"
+        : message.status === "error"
+          ? "失败"
+          : message.status === "stopped"
+            ? "已停止"
+            : "AI",
+    );
+  }
+  const typing =
+    message.streaming && !message.content
+      ? '<span class="ai-typing"><i></i><i></i><i></i></span>'
+      : "";
+  const bubbleClass = [
+    "ai-bubble",
+    message.status === "error" ? "error" : "",
+    message.status === "stopped" ? "stopped" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const body =
+    message.content || (message.status === "error" ? "本次回复失败" : "");
+  const errorLine =
+    message.status === "error" && message.error
+      ? `<div class="ai-msg-meta">${escapeHtml(message.error)}</div>`
+      : "";
+  const retry =
+    message.role === "assistant" && message.status === "error"
+      ? '<button class="ai-retry" type="button" data-action="ai-retry">重试</button>'
+      : "";
+  return `
+    <div class="ai-msg ${message.role}">
+      ${quotes}
+      ${files ? `<div class="ai-files">${files}</div>` : ""}
+      <div class="${bubbleClass}">${escapeHtml(body)}${typing}</div>
+      ${errorLine}
+      <div class="ai-msg-meta">${meta.join(" · ")}</div>
+      ${retry}
+    </div>`;
+}
+
+function scheduleAiRender() {
+  if (aiRenderTimer) return;
+  aiRenderTimer = window.setTimeout(() => {
+    aiRenderTimer = null;
+    renderAiMessages();
+  }, 60);
+}
+
+function updateAiComposeState() {
+  const button = document.getElementById("aiSendBtn");
+  if (!button) return;
+  const streaming = state.ai.streaming;
+  button.textContent = streaming ? "停止" : "发送";
+  button.classList.toggle("stop", streaming);
+  const hint = document.getElementById("aiComposeHint");
+  if (hint) hint.textContent = streaming ? "生成中，可点击停止" : "Enter 发送 · Shift+Enter 换行";
+}
+
+async function sendAiMessage() {
+  const ai = state.ai;
+  if (ai.streaming) {
+    ai.abort?.abort();
+    return;
+  }
+  const input = document.getElementById("aiInput");
+  const content = (input?.value || "").trim();
+  if (!content) {
+    showToast("请输入问题", "error");
+    input?.focus();
+    return;
+  }
+  const repo = aiCurrentRepo();
+  if (!repo) {
+    showToast("请先生成或选择项目总结后再问 AI", "error");
+    return;
+  }
+  if (!ai.configured) {
+    showToast("AI 对话模型未配置，请检查 backend/.env", "error");
+    return;
+  }
+  const attachments = ai.attachments.map((file) => {
+    const base = { name: file.name, kind: file.kind, size: file.size };
+    if (file.kind === "image") return { ...base, data_url: file.dataUrl };
+    if (file.kind === "document") return { ...base, file_base64: file.fileBase64 };
+    return { ...base, text: file.text };
+  });
+  const payload = {
+    repo,
+    content,
+    quotes: ai.quotes.map((quote) => quote.text),
+    attachments,
+  };
+  const display = {
+    userContent: content,
+    quotes: ai.quotes.map((quote) => quote.text),
+    attachments: ai.attachments.map((file) => ({
+      name: file.name,
+      kind: file.kind,
+      size: file.size,
+    })),
+  };
+  if (input) {
+    input.value = "";
+    autosizeAiInput();
+  }
+  clearAiQuotes();
+  clearAiAttachments();
+  await sendAiPayload(payload, display);
+}
+
+/** 先本地回显用户消息与回复占位，再按 SSE 事件增量更新。 */
+async function sendAiPayload(payload, display) {
+  const ai = state.ai;
+  const now = new Date().toISOString();
+  ai.messages.push({
+    id: `local_${Date.now()}`,
+    role: "user",
+    content: display.userContent,
+    quotes: display.quotes || [],
+    attachments: (display.attachments || []).map((file) => ({
+      name: file.name,
+      kind: file.kind,
+      size: file.size,
+    })),
+    status: "done",
+    error: null,
+    created_at: now,
+    streaming: false,
+  });
+  const assistantMessage = {
+    id: "pending",
+    role: "assistant",
+    content: "",
+    quotes: [],
+    attachments: [],
+    status: "streaming",
+    error: null,
+    created_at: now,
+    streaming: true,
+  };
+  ai.messages.push(assistantMessage);
+  ai.streaming = true;
+  ai.lastPayload = { payload, display };
+  renderAiMessages();
+  updateAiComposeState();
+
+  const controller = new AbortController();
+  ai.abort = controller;
+  try {
+    await streamAiChat(payload, {
+      signal: controller.signal,
+      onEvent: (type, data) => {
+        if (type === "start") {
+          if (data.model) {
+            ai.model = data.model;
+            updateAiRepoLabel();
+          }
+        } else if (type === "delta") {
+          assistantMessage.content += data.text || "";
+          scheduleAiRender();
+        } else if (type === "done") {
+          assistantMessage.id = data.message_id || assistantMessage.id;
+          assistantMessage.content = data.content ?? assistantMessage.content;
+          assistantMessage.status = "done";
+          assistantMessage.streaming = false;
+          assistantMessage.created_at = data.created_at || assistantMessage.created_at;
+        } else if (type === "error") {
+          assistantMessage.status = "error";
+          assistantMessage.streaming = false;
+          assistantMessage.error = data.message || "AI 回复失败";
+        }
+      },
+    });
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      assistantMessage.status = "stopped";
+      assistantMessage.streaming = false;
+      assistantMessage.error = "已停止生成";
+    } else {
+      assistantMessage.status = "error";
+      assistantMessage.streaming = false;
+      assistantMessage.error = error?.message || "AI 请求失败";
+    }
+  } finally {
+    ai.streaming = false;
+    ai.abort = null;
+    renderAiMessages();
+    updateAiComposeState();
+  }
+}
+
+function retryAiMessage() {
+  const ai = state.ai;
+  const last = ai.messages[ai.messages.length - 1];
+  if (!last || last.status !== "error" || !ai.lastPayload || ai.streaming) return;
+  ai.messages.pop();
+  sendAiPayload(ai.lastPayload.payload, ai.lastPayload.display);
+}
+
+function quoteHighlightSupported() {
+  return typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined";
+}
+
+function addAiHighlight(range) {
+  if (!quoteHighlightSupported()) return;
+  if (!aiHighlight) {
+    aiHighlight = new Highlight();
+    CSS.highlights.set(AI_HIGHLIGHT_NAME, aiHighlight);
+  }
+  aiHighlight.add(range);
+}
+
+function clearAiHighlights() {
+  if (!quoteHighlightSupported()) return;
+  CSS.highlights.delete(AI_HIGHLIGHT_NAME);
+  aiHighlight = null;
+}
+
+function clearAiQuotes() {
+  state.ai.quotes = [];
+  clearAiHighlights();
+  renderAiQuotes();
+}
+
+function removeAiQuote(index) {
+  const quote = state.ai.quotes[index];
+  if (quote?.range && aiHighlight) aiHighlight.delete(quote.range);
+  state.ai.quotes.splice(index, 1);
+  renderAiQuotes();
+}
+
+function renderAiQuotes() {
+  const host = document.getElementById("aiQuotes");
+  if (!host) return;
+  const quotes = state.ai.quotes;
+  host.classList.toggle("hidden", !quotes.length);
+  if (!quotes.length) {
+    host.innerHTML = "";
+    return;
+  }
+  host.innerHTML = `
+    <div class="ai-quote-head">
+      <span>已引用 ${quotes.length} 段内容</span>
+      <button type="button" data-action="ai-clear-quotes">清除</button>
+    </div>
+    ${quotes
+      .map(
+        (quote, index) => `
+      <div class="ai-quote-item">
+        <span class="text">${escapeHtml(quote.text)}</span>
+        <button type="button" data-action="ai-remove-quote" data-index="${index}" aria-label="移除引用">×</button>
+      </div>`,
+      )
+      .join("")}`;
+}
+
+function insertQuoteIntoAiInput(text) {
+  const input = document.getElementById("aiInput");
+  if (!input) return;
+  const quoted = text
+    .split(/\r?\n/)
+    .map((line) => `> ${line}`)
+    .join("\n");
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? input.value.length;
+  const prefix = input.value.slice(0, start);
+  const suffix = input.value.slice(end);
+  const block = `${prefix && !prefix.endsWith("\n") ? "\n" : ""}${quoted}\n\n`;
+  input.value = `${prefix}${block}${suffix}`;
+  const cursor = (prefix + block).length;
+  input.selectionStart = cursor;
+  input.selectionEnd = cursor;
+  input.focus();
+  autosizeAiInput();
+}
+
+/** 在项目展示页拖拽选中文字后自动引用，并用 CSS Highlight 标记范围。 */
+function handleAiSelection() {
+  const ai = state.ai;
+  if (!ai.open) return;
+  const panel = document.getElementById("aiPanel");
+  const view = document.getElementById("projectsView");
+  if (!view) return;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return;
+  const anchor = selection.anchorNode;
+  const focus = selection.focusNode;
+  if (!anchor || !focus) return;
+  if (panel?.contains(anchor) || panel?.contains(focus)) return;
+  if (!view.contains(anchor) || !view.contains(focus)) return;
+  const text = selection.toString().trim();
+  if (!text || text.length > 4000) return;
+  if (ai.quotes.some((quote) => quote.text === text)) return;
+  const range = selection.getRangeAt(0).cloneRange();
+  ai.quotes.push({ text, range });
+  addAiHighlight(range);
+  renderAiQuotes();
+  insertQuoteIntoAiInput(text);
+}
+
+function fileExtension(name) {
+  const parts = String(name || "").toLowerCase().split(".");
+  return parts.length > 1 ? parts.pop() : "";
+}
+
+function readFileAsText(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("文件读取失败"));
+    reader.readAsText(file);
+  });
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("图片读取失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
+
+/** 文本/代码直接读取文本；图片转 data URL；docx 交后端解析正文。 */
+async function addAiFiles(fileList) {
+  const ai = state.ai;
+  for (const file of Array.from(fileList || [])) {
+    if (ai.attachments.length >= AI_MAX_FILES) {
+      showToast(`单次最多上传 ${AI_MAX_FILES} 个文件`, "error");
+      break;
+    }
+    const ext = fileExtension(file.name);
+    try {
+      if (AI_IMAGE_EXTENSIONS.has(ext)) {
+        if (file.size > AI_MAX_IMAGE_BYTES) {
+          showToast(`图片「${file.name}」超过 5MB`, "error");
+          continue;
+        }
+        const dataUrl = await readFileAsDataUrl(file);
+        ai.attachments.push({ name: file.name, kind: "image", size: file.size, dataUrl });
+      } else if (AI_TEXT_EXTENSIONS.has(ext)) {
+        if (file.size > AI_MAX_TEXT_BYTES) {
+          showToast(`文件「${file.name}」超过 2MB`, "error");
+          continue;
+        }
+        const text = (await readFileAsText(file)).slice(0, AI_TEXT_LIMIT);
+        if (!text.trim()) {
+          showToast(`文件「${file.name}」没有可读取的文本`, "error");
+          continue;
+        }
+        ai.attachments.push({ name: file.name, kind: "text", size: file.size, text });
+      } else if (ext === "docx") {
+        if (file.size > AI_MAX_DOCX_BYTES) {
+          showToast(`文档「${file.name}」超过 5MB`, "error");
+          continue;
+        }
+        const fileBase64 = arrayBufferToBase64(await file.arrayBuffer());
+        ai.attachments.push({ name: file.name, kind: "document", size: file.size, fileBase64 });
+      } else {
+        showToast(`「${file.name}」类型不支持，请上传文本、代码、.docx 或图片`, "error");
+      }
+    } catch (error) {
+      showToast(error.message || `「${file.name}」读取失败`, "error");
+    }
+  }
+  renderAiFiles();
+}
+
+function removeAiFile(index) {
+  state.ai.attachments.splice(index, 1);
+  renderAiFiles();
+}
+
+function clearAiAttachments() {
+  state.ai.attachments = [];
+  renderAiFiles();
+}
+
+function renderAiFiles() {
+  const host = document.getElementById("aiFiles");
+  if (!host) return;
+  const files = state.ai.attachments;
+  host.classList.toggle("hidden", !files.length);
+  host.innerHTML = files
+    .map(
+      (file, index) => `
+      <span class="ai-file-chip">
+        ${file.kind === "image" && file.dataUrl ? `<img src="${file.dataUrl}" alt="" />` : ""}
+        <span class="name">${escapeHtml(file.name)}</span>
+        <button type="button" data-action="ai-remove-file" data-index="${index}" aria-label="移除附件">×</button>
+      </span>`,
+    )
+    .join("");
+}
+
+function applyAiQuickPrompt(prompt) {
+  const input = document.getElementById("aiInput");
+  if (!input) return;
+  input.value = prompt || "";
+  input.focus();
+  autosizeAiInput();
+}
+
+function autosizeAiInput() {
+  const input = document.getElementById("aiInput");
+  if (!input) return;
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
 }
 
 function setView(view, options = {}) {
@@ -274,7 +880,10 @@ function setView(view, options = {}) {
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
-  if (next !== "projects") return;
+  if (next !== "projects") {
+    setAiOpen(false);
+    return;
+  }
   const input = document.getElementById("projectRepoInput");
   if (input) {
     if (options.repo) input.value = options.repo;
@@ -282,6 +891,7 @@ function setView(view, options = {}) {
     input.focus();
   }
   loadProjectHistory();
+  refreshAiContext();
   if (options.generate) generateProject();
 }
 
@@ -341,6 +951,7 @@ async function generateProject(options = {}) {
     });
     // 后端已写入历史，刷新列表并选中刚生成的仓库
     loadProjectHistory({ selectFullName: payload.data.full_name });
+    refreshAiContext();
   } catch (error) {
     if (seq !== overviewRequestSeq) return;
     const message = error.message || "仓库概况读取失败";
@@ -356,6 +967,7 @@ async function generateProject(options = {}) {
       error: message,
       refreshing: false,
     });
+    refreshAiContext();
     if (!previous) showToast(message, "error");
   } finally {
     if (button) {
@@ -937,6 +1549,17 @@ function bindEvents() {
   document.getElementById("projectHistoryReload")?.addEventListener("click", () => {
     loadProjectHistory();
   });
+  document.getElementById("aiCloseBtn")?.addEventListener("click", () => setAiOpen(false));
+  document.getElementById("aiSendBtn")?.addEventListener("click", sendAiMessage);
+  document.getElementById("aiAttachBtn")?.addEventListener("click", () => {
+    document.getElementById("aiFileInput")?.click();
+  });
+  document.getElementById("aiFileInput")?.addEventListener("change", async (event) => {
+    const input = event.target;
+    await addAiFiles(input.files);
+    input.value = "";
+  });
+  document.getElementById("aiInput")?.addEventListener("input", autosizeAiInput);
   document.getElementById("settingsForm").addEventListener("submit", saveSettings);
   document.getElementById("confirmCancel").addEventListener("click", () => closeConfirm(false));
   document.getElementById("confirmOk").addEventListener("click", () => closeConfirm(true));
@@ -970,6 +1593,18 @@ function bindEvents() {
       await generateProject();
     } else if (action === "open-project-history") {
       await openProjectSummary(target.dataset.id);
+    } else if (action === "open-ai") {
+      toggleAiPanel();
+    } else if (action === "ai-quick") {
+      applyAiQuickPrompt(target.dataset.prompt);
+    } else if (action === "ai-remove-quote") {
+      removeAiQuote(Number(target.dataset.index));
+    } else if (action === "ai-clear-quotes") {
+      clearAiQuotes();
+    } else if (action === "ai-remove-file") {
+      removeAiFile(Number(target.dataset.index));
+    } else if (action === "ai-retry") {
+      retryAiMessage();
     } else if (action === "open-project") {
       setView("projects", { repo: target.dataset.repo, generate: true });
     } else if (action === "stop-task") {
@@ -1019,6 +1654,18 @@ function bindEvents() {
   });
 
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.ai.open) {
+      setAiOpen(false);
+      return;
+    }
+    if (event.target.id === "aiInput" && event.key === "Enter") {
+      if (event.isComposing) return;
+      // Enter 发送；Shift/Ctrl/Alt/Meta + Enter 显式换行
+      if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+      event.preventDefault();
+      sendAiMessage();
+      return;
+    }
     if (event.target.id === "projectRepoInput" && event.key === "Enter") {
       if (event.isComposing) return;
       event.preventDefault();
@@ -1048,6 +1695,15 @@ function bindEvents() {
   const settingsModal = document.getElementById("settingsModal");
   settingsModal.addEventListener("click", (event) => {
     if (event.target === settingsModal) settingsModal.classList.add("hidden");
+  });
+
+  // 拖拽选中项目展示页内容后自动引用（延后读取，等待浏览器完成选区更新）
+  document.addEventListener("mouseup", () => {
+    window.setTimeout(handleAiSelection, 0);
+  });
+  document.addEventListener("keyup", (event) => {
+    if (!event.shiftKey && event.key !== "Shift") return;
+    window.setTimeout(handleAiSelection, 0);
   });
 
   window.addEventListener("beforeunload", () => streams.closeAll());
@@ -1080,6 +1736,7 @@ async function bootstrap() {
   initProjectCard();
   bindEvents();
   setView("workbench");
+  setAiButtonState();
   renderHeader();
   renderSidebar();
   await Promise.allSettled([refreshSystemStatus(), loadSessions()]);

@@ -178,6 +178,51 @@ def test_sessions_pagination_and_limit_boundaries(client, keyFactory):
     assert len(second.json()["data"]) == 1
     assert second.json()["data"][0]["id"] != firstPayload["data"][0]["id"]
 
+
+def test_project_summary_history_api(client):
+    runtime = client.app.state.runtime
+    record = runtime.store.saveProjectSummary(
+        {
+            "repo_url": "https://github.com/octocat/Hello-World",
+            "full_name": "octocat/Hello-World",
+            "name": "Hello-World",
+            "owner": "octocat",
+            "description": "示例仓库的中文定位。",
+            "summary": "## 项目概况\n用于演示的示例仓库。",
+            "summary_source": "llm",
+            "stars": 4067,
+            "forks": 7992,
+            "watchers": 1752,
+            "open_issues": 0,
+            "branches": {"count": 1, "approximate": False, "default_branch": "master", "note": None},
+            "language": "Python",
+            "license": {"spdx_id": "MIT", "name": "MIT License"},
+            "topics": [],
+            "updated_at": "2026-12-12T12:18:04Z",
+            "pushed_at": None,
+            "created_at": None,
+            "archived": False,
+            "html_url": "https://github.com/octocat/Hello-World",
+            "fetched_at": "2026-12-13T08:00:00Z",
+            "cached": False,
+        }
+    )
+
+    listing = client.get("/api/v1/repos/summaries?limit=10")
+    assert listing.status_code == 200
+    items = listing.json()["data"]
+    assert [item["id"] for item in items] == [record["id"]]
+    assert items[0]["full_name"] == "octocat/Hello-World"
+    assert items[0]["tagline"] == "示例仓库的中文定位。"
+
+    detail = client.get(f"/api/v1/repos/summaries/{record['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["data"]["summary"].startswith("## 项目概况")
+
+    missing = client.get("/api/v1/repos/summaries/psum_missing")
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "NOT_FOUND"
+
     for badLimit in ("0", "101", "abc"):
         response = client.get(f"/api/v1/sessions?limit={badLimit}")
         assert response.status_code == 422

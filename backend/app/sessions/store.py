@@ -532,3 +532,104 @@ class SqliteStore:
                 (LIMITS_META_KEY, _dump(limits) or "{}"),
             )
             self._commit()
+
+    # ---------- 项目总结历史 ----------
+
+    def saveProjectSummary(self, overview: dict[str, Any]) -> dict[str, Any]:
+        """按仓库 upsert 一条总结历史（同一仓库只保留最新一条），返回历史列表项。"""
+        fullName = str(overview.get("full_name") or "").strip()
+        if not fullName:
+            raise badRequest("项目总结缺少仓库标识，无法写入历史记录")
+        slug = fullName.lower()
+        # README 摘录只用于生成总结，不进入历史 payload，避免重复占用空间
+        payload = {key: value for key, value in overview.items() if key != "readme"}
+        payload["cached"] = False
+        now = utcNowIso()
+        repoUrl = str(overview.get("repo_url") or "")
+        language = overview.get("language") or None
+        stars = int(overview.get("stars") or 0)
+        summarySource = overview.get("summary_source") or None
+        with self._lock:
+            row = self._row(
+                "SELECT id, created_at FROM project_summaries WHERE slug = ?", (slug,)
+            )
+            if row is None:
+                summaryId = newId("psum")
+                createdAt = now
+                self._db.execute(
+                    "INSERT INTO project_summaries (id, slug, full_name, repo_url, language,"
+                    " stars, summary_source, payload_json, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        summaryId,
+                        slug,
+                        fullName,
+                        repoUrl,
+                        language,
+                        stars,
+                        summarySource,
+                        _dump(payload) or "{}",
+                        createdAt,
+                        now,
+                    ),
+                )
+            else:
+                summaryId = row["id"]
+                createdAt = row["created_at"]
+                self._db.execute(
+                    "UPDATE project_summaries SET full_name = ?, repo_url = ?, language = ?,"
+                    " stars = ?, summary_source = ?, payload_json = ?, updated_at = ?"
+                    " WHERE id = ?",
+                    (
+                        fullName,
+                        repoUrl,
+                        language,
+                        stars,
+                        summarySource,
+                        _dump(payload) or "{}",
+                        now,
+                        summaryId,
+                    ),
+                )
+            self._commit()
+        return {
+            "id": summaryId,
+            "full_name": fullName,
+            "repo_url": repoUrl,
+            "language": language,
+            "stars": stars,
+            "summary_source": summarySource,
+            "tagline": overview.get("description") or None,
+            "created_at": createdAt,
+            "updated_at": now,
+        }
+
+    def listProjectSummaries(self, limit: int) -> list[dict[str, Any]]:
+        """按最近更新时间倒序返回历史总结列表（不含完整总结正文）。"""
+        rows = self._rows(
+            "SELECT * FROM project_summaries ORDER BY updated_at DESC LIMIT ?", (limit,)
+        )
+        return [self._toProjectSummaryItem(row) for row in rows]
+
+    def getProjectSummary(self, summaryId: str) -> dict[str, Any] | None:
+        """读取一条历史总结的完整 payload（与仓库概况接口结构一致）。"""
+        row = self._row("SELECT payload_json FROM project_summaries WHERE id = ?", (summaryId,))
+        if row is None:
+            return None
+        payload = _load(row["payload_json"], None)
+        return payload if isinstance(payload, dict) else None
+
+    @staticmethod
+    def _toProjectSummaryItem(row: sqlite3.Row) -> dict[str, Any]:
+        payload = _load(row["payload_json"], {}) or {}
+        return {
+            "id": row["id"],
+            "full_name": row["full_name"],
+            "repo_url": row["repo_url"],
+            "language": row["language"],
+            "stars": int(row["stars"]),
+            "summary_source": row["summary_source"],
+            "tagline": payload.get("description") or None,
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }

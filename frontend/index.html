@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <title>编码提效助手</title>
-  <link rel="stylesheet" href="./styles.css?v=20261213-7" />
+  <link rel="stylesheet" href="./styles.css?v=20261213-10" />
 </head>
 <body>
   <div class="app-shell">
@@ -69,20 +69,42 @@
           <section class="projects-view">
             <div class="projects-head">
               <h2>项目展示</h2>
-              <p class="sub">输入公开仓库地址后点击「生成总结」，系统才会读取仓库并生成包含元数据的项目总结；仅输入地址不会发起请求。</p>
+              <p class="sub">输入公开仓库地址后点击「生成总结」，系统才会读取仓库并生成包含元数据的项目总结；每次生成都会写入历史记录，可从左侧回看。</p>
             </div>
-            <div class="projects-form">
-              <div class="field">
-                <label for="projectRepoInput">GitHub 仓库地址</label>
-                <div class="projects-row">
-                  <input id="projectRepoInput" type="text" placeholder="https://github.com/owner/repo" autocomplete="off" spellcheck="false" />
-                  <button class="btn btn-primary" id="generateProjectBtn" type="button" data-action="generate-project">生成总结</button>
+            <div class="projects-layout">
+              <div class="projects-side">
+                <div class="projects-form">
+                  <div class="field">
+                    <label for="projectRepoInput">GitHub 仓库地址</label>
+                    <div class="projects-row">
+                      <input id="projectRepoInput" type="text" placeholder="https://github.com/owner/repo" autocomplete="off" spellcheck="false" />
+                      <button class="btn btn-primary" id="generateProjectBtn" type="button" data-action="generate-project">生成总结</button>
+                    </div>
+                    <span class="hint">仅支持公开仓库；可省略 https://，也支持 owner/repo 形式。</span>
+                  </div>
                 </div>
-                <span class="hint">仅支持公开仓库；可省略 https://，也支持 owner/repo 形式。</span>
+                <div class="form-error hidden" id="projectError"></div>
+
+                <aside class="projects-history" aria-label="历史总结记录">
+                  <div class="projects-history-head">
+                    <div>
+                      <div class="projects-history-title">历史总结记录</div>
+                      <div class="projects-history-sub" id="projectHistoryCount">尚未生成</div>
+                    </div>
+                    <button class="btn btn-ghost btn-small" id="projectHistoryReload" type="button">刷新</button>
+                  </div>
+                  <div class="projects-history-list" id="projectHistoryList"></div>
+                </aside>
               </div>
+
+              <section class="projects-detail" aria-label="总结内容">
+                <div class="projects-detail-head">
+                  <span class="projects-detail-title">总结内容</span>
+                  <span class="projects-detail-hint" id="projectDetailHint">点击左侧历史记录可快速回看</span>
+                </div>
+                <div id="projectCardHost" class="project-card-host"></div>
+              </section>
             </div>
-            <div class="form-error hidden" id="projectError"></div>
-            <div id="projectCardHost" class="project-card-host"></div>
           </section>
         </div>
       </section>
@@ -134,6 +156,6 @@
 
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="./js/app.js?v=20261213-7"></script>
+  <script type="module" src="./js/app.js?v=20261213-9"></script>
 </body>
 </html>

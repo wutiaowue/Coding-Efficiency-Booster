@@ -79,6 +79,10 @@ export const api = {
       "GET",
       `/api/v1/repos/overview?repo_url=${encodeURIComponent(repoUrl)}${forceRefresh ? "&refresh=true" : ""}`,
     ),
+  listProjectSummaries: (limit = 30) =>
+    request("GET", `/api/v1/repos/summaries?limit=${encodeURIComponent(limit)}`),
+  getProjectSummary: (summaryId) =>
+    request("GET", `/api/v1/repos/summaries/${encodeURIComponent(summaryId)}`),
   stopTask: (taskId) =>
     request("POST", `/api/v1/tasks/${encodeURIComponent(taskId)}/stop`, { body: {} }),
   rerunTask: (taskId) =>

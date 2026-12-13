@@ -76,6 +76,22 @@ CREATE TABLE IF NOT EXISTS app_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS project_summaries (
+    id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    full_name TEXT NOT NULL,
+    repo_url TEXT NOT NULL,
+    language TEXT,
+    stars INTEGER NOT NULL DEFAULT 0,
+    summary_source TEXT,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_summaries_updated
+    ON project_summaries (updated_at DESC);
 """
 
 

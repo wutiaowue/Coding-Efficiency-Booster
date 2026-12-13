@@ -66,3 +66,58 @@ async def test_delete_session_removes_tasks(tmp_path):
     assert removed == [task.id]
     assert store.getSession(session.id) is None
     assert store.getTask(task.id) is None
+
+
+def makeOverview(fullName: str = "octocat/Hello-World", summary: str = "## 项目概况\n示例仓库") -> dict:
+    return {
+        "repo_url": f"https://github.com/{fullName}",
+        "full_name": fullName,
+        "name": fullName.split("/")[1],
+        "owner": fullName.split("/")[0],
+        "description": "一个用于演示的历史总结。",
+        "summary": summary,
+        "summary_source": "llm",
+        "stars": 12,
+        "forks": 3,
+        "watchers": 1,
+        "open_issues": 0,
+        "branches": {"count": 1, "approximate": False, "default_branch": "main", "note": None},
+        "language": "Python",
+        "license": None,
+        "topics": [],
+        "updated_at": "2026-12-12T12:18:04Z",
+        "pushed_at": None,
+        "created_at": None,
+        "archived": False,
+        "html_url": f"https://github.com/{fullName}",
+        "fetched_at": "2026-12-13T08:00:00Z",
+        "cached": False,
+        "readme": "README 摘录不写入历史",
+    }
+
+
+def test_project_summary_history_upsert(tmp_path):
+    store = makeStore(tmp_path)
+    first = store.saveProjectSummary(makeOverview())
+    assert first["full_name"] == "octocat/Hello-World"
+
+    items = store.listProjectSummaries(10)
+    assert [item["id"] for item in items] == [first["id"]]
+    assert items[0]["tagline"] == "一个用于演示的历史总结。"
+
+    detail = store.getProjectSummary(first["id"])
+    assert detail is not None
+    assert detail["summary"] == "## 项目概况\n示例仓库"
+    assert "readme" not in detail
+
+    # 同一仓库再次生成只更新原记录
+    updated = store.saveProjectSummary(makeOverview(summary="## 项目概况\n更新后的总结"))
+    assert updated["id"] == first["id"]
+    assert len(store.listProjectSummaries(10)) == 1
+    assert store.getProjectSummary(first["id"])["summary"] == "## 项目概况\n更新后的总结"
+
+
+def test_project_summary_history_rejects_missing_name(tmp_path):
+    store = makeStore(tmp_path)
+    with pytest.raises(ApiError):
+        store.saveProjectSummary({"description": "缺少仓库标识"})

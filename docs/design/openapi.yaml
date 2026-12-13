@@ -516,6 +516,68 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/repos/summaries:
+    get:
+      tags: [Repos]
+      summary: 历史项目总结列表
+      description: |
+        返回已生成的项目总结历史，按最近生成时间倒序；同一仓库只保留最新一条。
+        仅返回列表展示字段，不含完整总结正文；无记录时返回空数组。
+      operationId: listProjectSummaries
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: 返回条数上限
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 30
+      responses:
+        "200":
+          description: 历史总结列表
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectSummaryListResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/repos/summaries/{summaryId}:
+    get:
+      tags: [Repos]
+      summary: 历史项目总结详情
+      description: |
+        读取单条历史总结的完整快照，结构同仓库概况；直接读取本地 SQLite，不重新请求 GitHub 与模型。
+      operationId: getProjectSummary
+      parameters:
+        - name: summaryId
+          in: path
+          required: true
+          description: 历史总结 ID（psum_ 前缀）
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 历史总结详情
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectSummaryDetailResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
 components:
   securitySchemes: {}
 
@@ -1131,6 +1193,60 @@ components:
           description: 是否命中服务端缓存
 
     RepoOverviewResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/RepoOverview"
+        trace_id:
+          type: string
+
+    ProjectSummaryItem:
+      type: object
+      required: [id, full_name, repo_url, stars, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          example: psum_e0978e15a3b14fc58b161e1948274980
+        full_name:
+          type: string
+          example: octocat/Hello-World
+        repo_url:
+          type: string
+          format: uri
+        language:
+          type: string
+          nullable: true
+        stars:
+          type: integer
+        summary_source:
+          type: string
+          nullable: true
+          enum: [llm, metadata]
+        tagline:
+          type: string
+          nullable: true
+          description: 总结的一句话定位
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+          description: 该仓库最近一次生成总结的时间
+
+    ProjectSummaryListResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectSummaryItem"
+        trace_id:
+          type: string
+
+    ProjectSummaryDetailResponse:
       type: object
       required: [data, trace_id]
       properties:

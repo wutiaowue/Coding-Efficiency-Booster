@@ -1,4 +1,4 @@
-import { escapeHtml, formatTime } from "./utils/format.js?v=20261213-7";
+import { escapeHtml, formatCount, formatTime } from "./utils/format.js?v=20261213-9";
 
 export { escapeHtml, formatTime };
 
@@ -448,4 +448,45 @@ export function renderTasks(session, tasks, expandedTaskId, ui) {
         </div>`;
     })
     .join("")}</div>`;
+}
+
+/**
+ * 历史总结记录列表（项目展示页左侧）。
+ * @param {Array} items 历史记录，字段见 GET /api/v1/repos/summaries
+ * @param {string|null} activeId 当前在右侧展示的记录 ID
+ * @param {{loading?: boolean, error?: string}} options 加载与异常态
+ */
+export function renderProjectHistory(items = [], activeId = null, options = {}) {
+  if (options.loading) {
+    return '<div class="project-history-state">正在加载历史记录…</div>';
+  }
+  if (options.error) {
+    return `<div class="project-history-state error">${escapeHtml(options.error)}</div>`;
+  }
+  if (!items.length) {
+    return '<div class="project-history-state">暂无历史记录<br />生成一次项目总结后会自动记录在这里</div>';
+  }
+  return items
+    .map((item) => {
+      const active = item.id === activeId;
+      const degraded =
+        item.summary_source && item.summary_source !== "llm"
+          ? '<span class="warn">总结不可用</span>'
+          : "";
+      return `
+        <button class="project-history-item ${active ? "active" : ""}" type="button"
+          data-action="open-project-history" data-id="${escapeHtml(item.id)}"
+          aria-pressed="${active ? "true" : "false"}"
+          title="${escapeHtml(item.repo_url || item.full_name)}">
+          <span class="project-history-name">${escapeHtml(item.full_name)}</span>
+          ${item.tagline ? `<span class="project-history-tagline">${escapeHtml(item.tagline)}</span>` : ""}
+          <span class="project-history-meta">
+            <span>${escapeHtml(item.language || "未知语言")}</span>
+            <span>★ ${formatCount(item.stars)}</span>
+            <span>${formatTime(item.updated_at, true)}</span>
+            ${degraded}
+          </span>
+        </button>`;
+    })
+    .join("");
 }

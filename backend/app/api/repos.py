@@ -1,4 +1,7 @@
-"""公开仓库概况接口：只读，读接口不要求 Idempotency-Key。"""
+"""公开仓库概况接口：只读，读接口不要求 Idempotency-Key。
+
+每次生成总结后按仓库 upsert 一条历史记录，供「项目展示」页回看。
+"""
 
 from __future__ import annotations
 
@@ -7,7 +10,12 @@ import asyncio
 from fastapi import APIRouter, Query, Request
 
 from app.api.common import envelope, getRuntime
-from app.models.api import RepoOverviewResponse
+from app.core.errors import notFound
+from app.models.api import (
+    ProjectSummaryDetailResponse,
+    ProjectSummaryListResponse,
+    RepoOverviewResponse,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["Repos"])
 
@@ -21,4 +29,25 @@ async def getRepoOverview(
     runtime = getRuntime(request)
     data = await asyncio.to_thread(runtime.repoOverview.getOverview, repo_url, refresh)
     data = await runtime.repoOverview.attachSummary(data)
+    # 生成成功即写入历史（同一仓库只保留最新一条）
+    await asyncio.to_thread(runtime.store.saveProjectSummary, data)
+    return envelope(data)
+
+
+@router.get("/repos/summaries", response_model=ProjectSummaryListResponse)
+async def listProjectSummaries(
+    request: Request,
+    limit: int = Query(30, ge=1, le=100, description="返回条数上限"),
+) -> dict:
+    runtime = getRuntime(request)
+    items = await asyncio.to_thread(runtime.store.listProjectSummaries, limit)
+    return envelope(items)
+
+
+@router.get("/repos/summaries/{summaryId}", response_model=ProjectSummaryDetailResponse)
+async def getProjectSummary(request: Request, summaryId: str) -> dict:
+    runtime = getRuntime(request)
+    data = await asyncio.to_thread(runtime.store.getProjectSummary, summaryId)
+    if data is None:
+        raise notFound("project_summary", summaryId)
     return envelope(data)

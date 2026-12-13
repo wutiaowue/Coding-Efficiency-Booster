@@ -316,3 +316,25 @@ class RepoOverview(BaseModel):
 class RepoOverviewResponse(BaseModel):
     data: RepoOverview
     trace_id: str
+
+
+class ProjectSummaryItem(BaseModel):
+    id: str
+    full_name: str
+    repo_url: str
+    language: str | None = None
+    stars: int = 0
+    summary_source: str | None = None
+    tagline: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class ProjectSummaryListResponse(BaseModel):
+    data: list[ProjectSummaryItem]
+    trace_id: str
+
+
+class ProjectSummaryDetailResponse(BaseModel):
+    data: RepoOverview
+    trace_id: str

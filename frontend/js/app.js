@@ -1,16 +1,17 @@
-import { api, ApiError } from "./api.js?v=20261213-7";
-import { initTheme } from "./theme.js?v=20261213-7";
-import { TaskStreamManager } from "./stream.js?v=20261213-7";
-import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-7";
+import { api, ApiError } from "./api.js?v=20261213-9";
+import { initTheme } from "./theme.js?v=20261213-9";
+import { TaskStreamManager } from "./stream.js?v=20261213-9";
+import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-9";
 import {
   formatTime,
   normalizeTask,
   renderBanner,
   renderEnvChips,
   renderInputCard,
+  renderProjectHistory,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-7";
+} from "./render.js?v=20261213-9";
 
 const state = {
   sessions: [],
@@ -20,7 +21,14 @@ const state = {
   expandedTaskId: null,
   ui: { diffRounds: {}, verifyRounds: {} },
   view: "workbench",
-  projects: { repoUrl: "", data: null },
+  projects: {
+    repoUrl: "",
+    data: null,
+    history: [],
+    historyLoading: false,
+    historyError: "",
+    activeId: null,
+  },
   system: null,
   settings: null,
   searchQuery: "",
@@ -38,6 +46,7 @@ let searchTimer = null;
 let searchSeq = 0;
 let confirmResolver = null;
 let overviewRequestSeq = 0;
+let historyRequestSeq = 0;
 let projectCard = null;
 const refreshTimers = new Map();
 
@@ -85,7 +94,12 @@ function normalizeRepoUrl(value) {
   let repo = String(value || "").trim();
   if (!repo) return "";
   repo = repo.replace(/^http:\/\//i, "https://");
-  if (!/^https?:\/\//i.test(repo)) repo = `https://${repo}`;
+  // 与后端一致：允许 `owner/repo` 简写
+  if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+    repo = `https://github.com/${repo}`;
+  } else if (!/^https?:\/\//i.test(repo)) {
+    repo = `https://${repo}`;
+  }
   return repo.replace(/\.git$/i, "").replace(/\/+$/, "");
 }
 
@@ -157,6 +171,97 @@ function setProjectError(message) {
   errorBox.classList.toggle("hidden", !message);
 }
 
+/** 渲染左侧历史总结记录列表与条数。 */
+function renderProjectHistoryArea() {
+  const host = document.getElementById("projectHistoryList");
+  if (!host) return;
+  const projects = state.projects;
+  host.innerHTML = renderProjectHistory(projects.history, projects.activeId, {
+    loading: projects.historyLoading && !projects.history.length,
+    error: projects.historyError,
+  });
+  const count = document.getElementById("projectHistoryCount");
+  if (count) {
+    count.textContent = projects.history.length
+      ? `${projects.history.length} 条 · 点击回看`
+      : "尚未生成";
+  }
+}
+
+/** 拉取历史总结列表；selectFullName 用于生成成功后定位刚写入的记录。 */
+async function loadProjectHistory(options = {}) {
+  const seq = ++historyRequestSeq;
+  state.projects.historyLoading = true;
+  state.projects.historyError = "";
+  renderProjectHistoryArea();
+  try {
+    const payload = await api.listProjectSummaries(30);
+    if (seq !== historyRequestSeq) return;
+    const items = payload.data || [];
+    state.projects.history = items;
+    if (options.selectFullName) {
+      const needle = String(options.selectFullName).toLowerCase();
+      const match = items.find(
+        (item) => String(item.full_name).toLowerCase() === needle,
+      );
+      state.projects.activeId = match ? match.id : null;
+    } else if (
+      state.projects.activeId &&
+      !items.some((item) => item.id === state.projects.activeId)
+    ) {
+      state.projects.activeId = null;
+    }
+  } catch (error) {
+    if (seq !== historyRequestSeq) return;
+    state.projects.historyError = error.message || "历史记录加载失败";
+  } finally {
+    if (seq === historyRequestSeq) {
+      state.projects.historyLoading = false;
+      renderProjectHistoryArea();
+    }
+  }
+}
+
+/** 点击历史记录：在右侧展示该条总结，不重新请求 GitHub。 */
+async function openProjectSummary(summaryId) {
+  const item = state.projects.history.find((entry) => entry.id === summaryId);
+  if (!item || state.projects.activeId === summaryId) return;
+  const previous = {
+    activeId: state.projects.activeId,
+    data: state.projects.data,
+    repoUrl: state.projects.repoUrl,
+  };
+  state.projects.activeId = summaryId;
+  renderProjectHistoryArea();
+  const seq = ++overviewRequestSeq;
+  projectCard?.update({ status: "loading", data: null, error: "", refreshing: false });
+  try {
+    const payload = await api.getProjectSummary(summaryId);
+    if (seq !== overviewRequestSeq) return;
+    Object.assign(state.projects, {
+      repoUrl: payload.data.repo_url || item.repo_url,
+      data: payload.data,
+    });
+    projectCard?.update({
+      status: "ready",
+      data: payload.data,
+      error: "",
+      refreshing: false,
+    });
+  } catch (error) {
+    if (seq !== overviewRequestSeq) return;
+    Object.assign(state.projects, previous);
+    renderProjectHistoryArea();
+    projectCard?.update({
+      status: previous.data ? "ready" : "idle",
+      data: previous.data,
+      error: "",
+      refreshing: false,
+    });
+    showToast(error.message || "历史总结读取失败", "error");
+  }
+}
+
 function setView(view, options = {}) {
   const next = view === "projects" ? "projects" : "workbench";
   state.view = next;
@@ -176,6 +281,7 @@ function setView(view, options = {}) {
     else if (!input.value) input.value = currentOverviewRepo();
     input.focus();
   }
+  loadProjectHistory();
   if (options.generate) generateProject();
 }
 
@@ -189,18 +295,20 @@ function initProjectCard() {
       variant: "detail",
       showTitle: false,
       showRefresh: true,
-      emptyText: "输入仓库地址并点击「生成总结」后展示仓库信息",
+      emptyText: "从左侧历史记录选择，或输入仓库地址生成总结",
     },
     {
-      onRefresh: () => generateProject({ force: true }),
-      onRetry: () => generateProject(),
+      onRefresh: () => generateProject({ force: true, repoUrl: state.projects.repoUrl }),
+      onRetry: () => generateProject({ repoUrl: state.projects.repoUrl }),
     },
   );
 }
 
 /** 由用户点击「生成总结」/刷新/重试触发；输入地址本身不会发起请求。 */
 async function generateProject(options = {}) {
-  const repoUrl = normalizeRepoUrl(document.getElementById("projectRepoInput")?.value || "");
+  const input = document.getElementById("projectRepoInput");
+  // 刷新/重试沿用当前展示的仓库（此时输入框可能已被清空）
+  const repoUrl = normalizeRepoUrl(options.repoUrl || input?.value || "");
   if (!REPO_PATTERN.test(repoUrl)) {
     setProjectError("仓库地址必须为公开 GitHub 仓库，格式如 https://github.com/owner/repo");
     return;
@@ -222,17 +330,26 @@ async function generateProject(options = {}) {
   try {
     const payload = await api.getRepoOverview(repoUrl, Boolean(options.force));
     if (seq !== overviewRequestSeq) return;
-    state.projects = { repoUrl, data: payload.data };
+    Object.assign(state.projects, { repoUrl, data: payload.data });
+    // 生成成功后清空输入框，避免旧地址与已展示的总结混淆
+    if (input) input.value = "";
     projectCard?.update({
       status: "ready",
       data: payload.data,
       error: "",
       refreshing: false,
     });
+    // 后端已写入历史，刷新列表并选中刚生成的仓库
+    loadProjectHistory({ selectFullName: payload.data.full_name });
   } catch (error) {
     if (seq !== overviewRequestSeq) return;
     const message = error.message || "仓库概况读取失败";
-    state.projects = { repoUrl, data: previous };
+    Object.assign(state.projects, { repoUrl, data: previous });
+    // 新仓库生成失败时不再高亮旧的历史记录，避免列表与右侧内容不一致
+    if (!previous) {
+      state.projects.activeId = null;
+      renderProjectHistoryArea();
+    }
     projectCard?.update({
       status: previous ? "ready" : "error",
       data: previous,
@@ -817,6 +934,9 @@ function bindEvents() {
   });
 
   document.getElementById("settingsBtn").addEventListener("click", openSettings);
+  document.getElementById("projectHistoryReload")?.addEventListener("click", () => {
+    loadProjectHistory();
+  });
   document.getElementById("settingsForm").addEventListener("submit", saveSettings);
   document.getElementById("confirmCancel").addEventListener("click", () => closeConfirm(false));
   document.getElementById("confirmOk").addEventListener("click", () => closeConfirm(true));
@@ -848,6 +968,8 @@ function bindEvents() {
       setView(target.dataset.view);
     } else if (action === "generate-project") {
       await generateProject();
+    } else if (action === "open-project-history") {
+      await openProjectSummary(target.dataset.id);
     } else if (action === "open-project") {
       setView("projects", { repo: target.dataset.repo, generate: true });
     } else if (action === "stop-task") {

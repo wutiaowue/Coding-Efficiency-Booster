@@ -554,6 +554,64 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/repos/preview:
+    get:
+      tags: [Repos]
+      summary: 推荐项目的简体中文概要预览
+      description: |
+        供「项目推荐」卡片弹窗使用：读取仓库元数据并生成中文一句话定位与 5 章节总结，
+        但不写入历史总结记录，也不改变项目展示页的历史列表。
+      operationId: previewRepoOverview
+      parameters:
+        - name: repo_url
+          in: query
+          required: true
+          description: 仓库地址或 owner/repo
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 512
+      responses:
+        "200":
+          description: 仓库概况（含中文总结）
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RepoOverviewResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          description: GitHub 接口限流
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: GITHUB_RATE_LIMITED
+                message: GitHub 接口触发限流，请稍后重试（配置 GITHUB_TOKEN 可提升限额）
+                details:
+                  repo: kestra-io/kestra
+                trace_id: trc_01H...
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: GitHub 接口不可用
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                code: GITHUB_UNAVAILABLE
+                message: GitHub 接口暂不可用，请稍后重试
+                details:
+                  repo: kestra-io/kestra
+                trace_id: trc_01H...
+
   /api/v1/repos/summaries:
     get:
       tags: [Repos]
@@ -1603,6 +1661,9 @@ components:
         description:
           type: string
           nullable: true
+        intro:
+          type: string
+          description: 卡片展示的简体中文简述；GitHub About 已是中文时直接复用，否则按主语言与主题拼装
         language:
           type: string
           nullable: true

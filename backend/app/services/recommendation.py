@@ -139,6 +139,7 @@ TECH_TERMS = (
 )
 
 ASCII_TOKEN_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9+#._-]{1,20}")
+CJK_PATTERN = re.compile(r"[\u4e00-\u9fff]")
 
 ASCII_STOPWORDS = {
     "the",
@@ -370,6 +371,22 @@ def _searchUrl(query: str) -> str:
     return f"{API_ROOT}{SEARCH_PATH}?{params}"
 
 
+def chineseIntro(repo: dict[str, Any]) -> str:
+    """卡片上的简体中文简述：GitHub About 已是中文时直接使用，否则用元数据拼一句中文说明。"""
+    description = str(repo.get("description") or "").strip()
+    if description and CJK_PATTERN.search(description):
+        return description
+    language = str(repo.get("language") or "").strip()
+    topics = [str(tag) for tag in (repo.get("topics") or []) if str(tag).strip()][:3]
+    stars = int(repo.get("stargazers_count") or 0)
+    parts = [f"{language} 开源项目" if language else "开源项目"]
+    if topics:
+        parts.append("方向：" + "、".join(topics))
+    if stars >= 1000:
+        parts.append(f"GitHub 星标 {stars:,}")
+    return "，".join(parts) + "。"
+
+
 class RecommendationService:
     """按用户历史画像检索并打分推荐 GitHub 公开项目，结果按画像签名缓存。"""
 
@@ -489,6 +506,7 @@ class RecommendationService:
                     "full_name": str(repo.get("full_name") or fullName),
                     "repo_url": str(repo.get("html_url") or f"https://github.com/{fullName}"),
                     "description": (str(repo.get("description") or "").strip() or None),
+                    "intro": chineseIntro(repo),
                     "language": repo.get("language") or None,
                     "stars": stars,
                     "topics": [str(tag) for tag in (repo.get("topics") or [])][:TOPIC_TAG_LIMIT],

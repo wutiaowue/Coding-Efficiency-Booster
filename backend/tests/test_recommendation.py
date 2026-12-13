@@ -311,3 +311,30 @@ def test_recommend_keeps_language_diversity():
     assert set(languages) == {"Python", "JavaScript"}
     assert languages.count("JavaScript") == MAX_PER_LANGUAGE
 
+
+def test_chinese_intro_prefers_cjk_description_and_falls_back_to_metadata():
+    from app.services.recommendation import chineseIntro
+
+    assert chineseIntro({"description": "一个中文简介", "language": "Python"}) == "一个中文简介"
+    intro = chineseIntro(
+        {
+            "description": "English about text",
+            "language": "Java",
+            "topics": ["ai-agents", "api"],
+            "stargazers_count": 1800,
+        }
+    )
+    assert intro == "Java 开源项目，方向：ai-agents、api，GitHub 星标 1,800。"
+
+
+def test_recommend_items_include_chinese_intro():
+    def fakeFetch(url: str, token: str, timeout: int):
+        return {"items": [makeRepo("owner/strong", topics=["mcp"], stars=8000)]}, {}
+
+    service = RecommendationService(
+        FakeStore(makeSignals()), token="", timeoutSec=5, queryLimit=1, fetchJson=fakeFetch
+    )
+    item = service.recommend()["items"][0]
+    assert item["intro"]
+    assert "开源项目" in item["intro"]
+    assert "a project" not in item["intro"]

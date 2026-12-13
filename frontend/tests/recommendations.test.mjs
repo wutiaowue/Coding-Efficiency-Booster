@@ -14,6 +14,7 @@ function makeItem(overrides = {}) {
     full_name: "owner/repo",
     repo_url: "https://github.com/owner/repo",
     description: "一个用于验证的推荐项目",
+    intro: "Python 开源项目，方向：mcp、agent，GitHub 星标 1,234。",
     language: "Python",
     stars: 1234,
     topics: ["mcp", "agent"],
@@ -50,20 +51,33 @@ test("空态：无历史与无匹配给出不同提示", () => {
   assert.equal(countCards(noHistory), 0);
 });
 
-test("卡片：名称、简介、技术栈标签、匹配度与匹配说明完整", () => {
+test("卡片：名称、中文简介、技术栈标签、匹配度与匹配说明完整", () => {
   const html = renderRecommendations([makeItem()]);
   assert.equal(countCards(html), 1);
   assert.ok(html.includes('class="recommend-name">owner/repo<'));
-  assert.ok(html.includes("一个用于验证的推荐项目"));
+  assert.ok(html.includes("Python 开源项目，方向：mcp、agent"));
   assert.ok(html.includes("匹配 77%"));
   assert.ok(html.includes("主语言 Python 与历史项目一致"));
   assert.ok(html.includes(">Python<"));
   assert.ok(html.includes(">mcp<"));
   assert.ok(html.includes(">agent<"));
+  assert.ok(html.includes("1,234"));
+});
+
+test("整卡点击查看概要，跳转仓库只由「打开项目」按钮触发", () => {
+  const html = renderRecommendations([makeItem()]);
+  // 卡片本体不再是链接，只承载概要弹窗动作
+  assert.ok(html.includes('role="button"'));
+  assert.ok(html.includes('data-action="open-recommend-preview"'));
+  assert.ok(html.includes('data-repo="https://github.com/owner/repo"'));
+  assert.ok(html.includes('aria-label="查看 owner/repo 的中文概要"'));
+  assert.ok(!html.includes("recommend-card-link"));
+  // 唯一的跳转入口是「打开项目」按钮
+  assert.equal((html.match(/data-action="open-recommend-link"/g) || []).length, 1);
+  assert.ok(html.includes(">打开项目<"));
   assert.ok(html.includes('href="https://github.com/owner/repo"'));
   assert.ok(html.includes('target="_blank"'));
   assert.ok(html.includes('rel="noreferrer"'));
-  assert.ok(html.includes("1,234"));
 });
 
 test("最多展示 6 条推荐", () => {
@@ -75,7 +89,7 @@ test("最多展示 6 条推荐", () => {
   assert.ok(!html.includes("owner/repo6"));
 });
 
-test("非法链接不写入 href，仍可展示卡片内容", () => {
+test("非法链接不写入 href，也不渲染打开项目按钮", () => {
   const fallback = renderRecommendations([
     makeItem({ repo_url: "javascript:alert(1)" }),
   ]);
@@ -86,14 +100,15 @@ test("非法链接不写入 href，仍可展示卡片内容", () => {
     makeItem({ repo_url: "", full_name: '<img src=x onerror="alert(1)">' }),
   ]);
   assert.ok(!unsafe.includes("<img src=x"));
-  assert.ok(!unsafe.includes("<a class=\"recommend-card-link\""));
+  assert.ok(!unsafe.includes("open-recommend-link"));
+  assert.ok(!unsafe.includes("<a "));
 });
 
 test("卡片文本做 HTML 转义，避免注入", () => {
   const html = renderRecommendations([
     makeItem({
       full_name: "owner/repo",
-      description: '<script>alert("x")</script>',
+      intro: '<script>alert("x")</script>',
       match_reason: '<b>加粗</b>',
       topics: ['"><img src=x>'],
     }),

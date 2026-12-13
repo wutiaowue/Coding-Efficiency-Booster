@@ -83,6 +83,8 @@ export const api = {
       "GET",
       `/api/v1/repos/overview?repo_url=${encodeURIComponent(repoUrl)}${forceRefresh ? "&refresh=true" : ""}`,
     ),
+  getRepoPreview: (repoUrl) =>
+    request("GET", `/api/v1/repos/preview?repo_url=${encodeURIComponent(repoUrl)}`),
   listProjectSummaries: (limit = 30) =>
     request("GET", `/api/v1/repos/summaries?limit=${encodeURIComponent(limit)}`),
   getProjectSummary: (summaryId) =>

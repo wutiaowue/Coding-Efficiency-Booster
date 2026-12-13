@@ -36,6 +36,18 @@ async def getRepoOverview(
     return envelope(data)
 
 
+@router.get("/repos/preview", response_model=RepoOverviewResponse)
+async def previewRepoOverview(
+    request: Request,
+    repo_url: str = Query(..., min_length=1, max_length=512, description="仓库地址或 owner/repo"),
+) -> dict:
+    """项目推荐的卡片预览：生成中文概要，但不写入历史总结记录。"""
+    runtime = getRuntime(request)
+    data = await asyncio.to_thread(runtime.repoOverview.getOverview, repo_url, False)
+    data = await runtime.repoOverview.attachSummary(data)
+    return envelope(data)
+
+
 @router.get("/repos/summaries", response_model=ProjectSummaryListResponse)
 async def listProjectSummaries(
     request: Request,

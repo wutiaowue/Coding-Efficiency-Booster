@@ -1,11 +1,11 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <title>编码提效助手</title>
-  <link rel="stylesheet" href="./styles.css?v=20261213-25" />
+  <link rel="stylesheet" href="./styles.css?v=20261213-26" />
 </head>
 <body>
   <div class="app-shell">
@@ -178,6 +178,19 @@
     </div>
   </div>
 
+  <div class="modal hidden" id="recommendModal" role="dialog" aria-modal="true" aria-labelledby="recommendModalTitle">
+    <div class="modal-card recommend-modal">
+      <div class="modal-head">
+        <div>
+          <h2 id="recommendModalTitle">项目概要</h2>
+          <div class="modal-tip" id="recommendModalSub">正在读取简体中文概要…</div>
+        </div>
+        <button class="btn btn-ghost" type="button" data-action="close-recommend-preview">关闭</button>
+      </div>
+      <div id="recommendPreviewHost"></div>
+    </div>
+  </div>
+
   <div class="toast hidden" id="toast"></div>
 
   <aside class="ai-panel" id="aiPanel" aria-label="AI 对话面板" aria-hidden="true">
@@ -265,6 +278,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261213-25"></script>
+  <script type="module" src="./js/app.js?v=20261213-26"></script>
 </body>
 </html>

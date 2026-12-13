@@ -1,4 +1,4 @@
-import { api, ApiError, streamAiChat } from "./api.js?v=20261213-25";
+﻿import { api, ApiError, streamAiChat } from "./api.js?v=20261213-26";
 import { initTheme } from "./theme.js?v=20261213-21";
 import { TaskStreamManager } from "./stream.js?v=20261213-21";
 import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-21";
@@ -23,7 +23,7 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-25";
+} from "./render.js?v=20261213-26";
 
 const state = {
   sessions: [],
@@ -76,6 +76,11 @@ const state = {
     data: null,
     loaded: false,
   },
+  recommendPreview: {
+    seq: 0,
+    repoUrl: "",
+    fullName: "",
+  },
   system: null,
   settings: null,
   searchQuery: "",
@@ -101,6 +106,7 @@ let aiRenderTimer = null;
 let aiHistorySearchTimer = null;
 let sessionPress = null;
 let projectCard = null;
+let recommendPreviewCard = null;
 const refreshTimers = new Map();
 
 const streams = new TaskStreamManager({
@@ -644,6 +650,66 @@ async function loadRecommendations(options = {}) {
 /** 历史数据变化后让推荐失效，下次进入视图重新计算 */
 function invalidateRecommendations() {
   state.recommendations.loaded = false;
+}
+
+/** 弹窗内的中文概要卡片：复用仓库概况组件，加载/异常态与项目展示页一致 */
+function initRecommendPreviewCard() {
+  const host = document.getElementById("recommendPreviewHost");
+  if (!host) return;
+  recommendPreviewCard = new RepoOverviewCard(
+    host,
+    {
+      status: "idle",
+      variant: "detail",
+      showTitle: false,
+      showRefresh: false,
+      showFooter: false,
+      emptyText: "选择一张推荐卡片查看简体中文概要",
+    },
+    { onRetry: () => loadRecommendPreview() },
+  );
+}
+
+/** 点击推荐卡片非按钮区域：弹窗展示该项目的简体中文概要 */
+async function openRecommendPreview(card) {
+  const repoUrl = card?.dataset?.repo || "";
+  if (!repoUrl) return;
+  const preview = state.recommendPreview;
+  preview.repoUrl = repoUrl;
+  preview.fullName = card.dataset.name || repoUrl;
+  const modal = document.getElementById("recommendModal");
+  const title = document.getElementById("recommendModalTitle");
+  const sub = document.getElementById("recommendModalSub");
+  if (title) title.textContent = preview.fullName;
+  if (sub) sub.textContent = `匹配度 ${card.dataset.score || "—"}% · 简体中文概要`;
+  modal?.classList.remove("hidden");
+  await loadRecommendPreview();
+}
+
+async function loadRecommendPreview() {
+  const preview = state.recommendPreview;
+  if (!preview.repoUrl) return;
+  const seq = ++preview.seq;
+  recommendPreviewCard?.update({ status: "loading", data: null, error: "" });
+  try {
+    const payload = await api.getRepoPreview(preview.repoUrl);
+    if (seq !== preview.seq) return;
+    recommendPreviewCard?.update({ status: "ready", data: payload.data, error: "" });
+  } catch (error) {
+    if (seq !== preview.seq) return;
+    recommendPreviewCard?.update({
+      status: "error",
+      data: null,
+      error: error.message || "项目概要读取失败",
+    });
+  }
+}
+
+function closeRecommendPreview() {
+  state.recommendPreview.seq += 1;
+  state.recommendPreview.repoUrl = "";
+  document.getElementById("recommendModal")?.classList.add("hidden");
+  recommendPreviewCard?.update({ status: "idle", data: null, error: "" });
 }
 
 /* ---------------- AI 对话面板 ---------------- */
@@ -1435,6 +1501,7 @@ function autosizeAiInput() {
 function setView(view, options = {}) {
   const next = VIEW_HOSTS[view] ? view : "workbench";
   state.view = next;
+  if (next !== "recommendations") closeRecommendPreview();
   Object.entries(VIEW_HOSTS).forEach(([key, hostId]) => {
     document.getElementById(hostId)?.classList.toggle("hidden", key !== next);
   });
@@ -2232,6 +2299,22 @@ function bindEvents() {
       await generateProject();
     } else if (action === "refresh-recommendations") {
       await loadRecommendations({ refresh: true });
+    } else if (action === "open-recommend-preview") {
+      // 拖拽划词时不弹窗，避免打断选区
+      const selection = window.getSelection();
+      const selectingInside =
+        selection &&
+        !selection.isCollapsed &&
+        selection.toString().trim() &&
+        selection.anchorNode &&
+        target.contains(selection.anchorNode);
+      if (selectingInside) return;
+      await openRecommendPreview(target);
+    } else if (action === "open-recommend-link") {
+      // 「打开项目」按钮自身完成跳转，不再触发概要弹窗
+      event.stopPropagation();
+    } else if (action === "close-recommend-preview") {
+      closeRecommendPreview();
     } else if (action === "open-project-history") {
       await openProjectSummary(target.dataset.id);
     } else if (action === "toggle-project-history") {
@@ -2322,6 +2405,11 @@ function bindEvents() {
         closeAiHistory();
         return;
       }
+      const recommendModal = document.getElementById("recommendModal");
+      if (recommendModal && !recommendModal.classList.contains("hidden")) {
+        closeRecommendPreview();
+        return;
+      }
       if (state.ai.open) {
         setAiOpen(false);
         return;
@@ -2358,12 +2446,24 @@ function bindEvents() {
     if (item) {
       event.preventDefault();
       selectSession(item.dataset.id);
+      return;
+    }
+    const recommendCard = event.target.closest?.(
+      '.recommend-card[data-action="open-recommend-preview"]',
+    );
+    if (recommendCard) {
+      event.preventDefault();
+      openRecommendPreview(recommendCard);
     }
   });
 
   const settingsModal = document.getElementById("settingsModal");
   settingsModal.addEventListener("click", (event) => {
     if (event.target === settingsModal) settingsModal.classList.add("hidden");
+  });
+  const recommendModal = document.getElementById("recommendModal");
+  recommendModal?.addEventListener("click", (event) => {
+    if (event.target === recommendModal) closeRecommendPreview();
   });
 
   // 记录会话条目的按下位置，用于区分点击切换与拖拽划词
@@ -2411,6 +2511,7 @@ async function bootstrap() {
   initSidebarResize();
   initAiPanelResize();
   initProjectCard();
+  initRecommendPreviewCard();
   bindEvents();
   setView("workbench");
   setAiButtonState();

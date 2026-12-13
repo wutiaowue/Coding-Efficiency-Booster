@@ -685,3 +685,28 @@ def test_recommendations_api(client, monkeypatch):
     assert cachedData["cached"] is True
 
     assert client.get("/api/v1/recommendations?limit=7").status_code == 422
+
+def test_repo_preview_does_not_write_history(client, monkeypatch):
+    runtime = client.app.state.runtime
+    overview = dict(AI_OVERVIEW)
+    overview["summary"] = "## 项目概况\n中文概要内容"
+    overview["description"] = "中文一句话定位"
+
+    monkeypatch.setattr(
+        runtime.repoOverview,
+        "getOverview",
+        lambda repoInput, forceRefresh=False: dict(overview, cached=False),
+    )
+
+    async def fakeAttach(data):
+        return data
+
+    monkeypatch.setattr(runtime.repoOverview, "attachSummary", fakeAttach)
+
+    response = client.get("/api/v1/repos/preview?repo_url=octocat/Hello-World")
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["summary"].startswith("## 项目概况")
+    assert data["description"] == "中文一句话定位"
+    # 预览不写入历史总结记录
+    assert runtime.store.listProjectSummaries(10) == []

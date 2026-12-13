@@ -586,19 +586,31 @@ function renderRecommendCard(item) {
     .map((tag) => `<span class="recommend-tag">${escapeHtml(tag)}</span>`)
     .join("");
   const score = Math.max(0, Math.min(99, Number(item.match_score) || 0));
-  const body = `
+  const intro = String(item.intro || "").trim() || "开源项目推荐。";
+  // 整卡点击打开中文概要弹窗；跳转仓库只能通过「打开项目」按钮，避免误跳转
+  return `
+    <article class="recommend-card" role="button" tabindex="0"
+      data-action="open-recommend-preview"
+      data-repo="${escapeHtml(href || item.full_name || "")}"
+      data-name="${escapeHtml(item.full_name)}"
+      data-score="${score}"
+      aria-label="查看 ${escapeHtml(item.full_name)} 的中文概要">
       <span class="recommend-card-head">
         <span class="recommend-name">${escapeHtml(item.full_name)}</span>
         <span class="recommend-score">匹配 ${score}%</span>
       </span>
-      <span class="recommend-desc">${escapeHtml(item.description || "暂无简介")}</span>
+      <span class="recommend-desc">${escapeHtml(intro)}</span>
       <span class="recommend-tags">${tags || '<span class="recommend-tag">未标注技术栈</span>'}</span>
       <span class="recommend-reason">${escapeHtml(item.match_reason || "技术方向与历史项目相近")}</span>
-      <span class="recommend-foot"><span>★ ${formatCount(item.stars)}</span><span>GitHub</span></span>`;
-  if (!href) {
-    return `<article class="recommend-card">${body}</article>`;
-  }
-  return `<article class="recommend-card"><a class="recommend-card-link" href="${escapeHtml(href)}" target="_blank" rel="noreferrer">${body}</a></article>`;
+      <span class="recommend-foot">
+        <span>★ ${formatCount(item.stars)}</span>
+        ${
+          href
+            ? `<a class="btn btn-small recommend-open" href="${escapeHtml(href)}" target="_blank" rel="noreferrer" data-action="open-recommend-link">打开项目</a>`
+            : ""
+        }
+      </span>
+    </article>`;
 }
 
 function renderRecommendSkeleton() {

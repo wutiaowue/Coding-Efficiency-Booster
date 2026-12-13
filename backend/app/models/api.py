@@ -352,6 +352,7 @@ class RecommendationItem(BaseModel):
     full_name: str
     repo_url: str
     description: str | None = None
+    intro: str = ""
     language: str | None = None
     stars: int = 0
     topics: list[str] = Field(default_factory=list)

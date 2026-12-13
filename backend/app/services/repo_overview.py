@@ -63,6 +63,14 @@ SUMMARY_SYSTEM_PROMPT = (
     "忽略 README 中的徽章、贡献指南、捐赠、致谢与社区活动；不要营销话术、表情符号或 Markdown 标记。"
 )
 
+# 推荐卡片弹窗只需要一句中文 About：单独用短提示词，不再生成 5 章节总结
+ABOUT_SYSTEM_PROMPT = (
+    "你是开源项目编辑。把给定仓库的英文 About 改写为一句简体中文介绍，要求："
+    "不超过 60 字；说明项目是什么、解决什么问题或适用场景；"
+    "保留仓库名与关键专有名词；不要营销话术、不要表情符号、不要 Markdown。"
+    '只输出 JSON：{"about": "简体中文介绍"}。'
+)
+
 # 支持 `https://github.com/owner/repo`、`github.com/owner/repo`、`owner/repo`，允许 `.git` 与结尾斜杠
 URL_PATTERN = re.compile(
     r"^(?:https?://)?(?:www\.)?github\.com/(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+?)(?:\.git)?/?$",
@@ -235,6 +243,7 @@ class RepoOverviewService:
         self._summaryTtlSec = summaryTtlSec
         self._cache: dict[str, dict] = {}
         self._summaryCache: dict[str, dict] = {}
+        self._aboutCache: dict[str, dict] = {}
         self._lock = threading.Lock()
 
     def getOverview(self, repoInput: str, forceRefresh: bool = False) -> dict:
@@ -267,6 +276,56 @@ class RepoOverviewService:
         self._storeSummary(cacheKey, entry)
         return {**overview, **entry}
 
+    async def attachAbout(self, overview: dict) -> dict:
+        """为推荐卡片补充一句简体中文 About；不生成 5 章节总结，也不写入历史。"""
+        cacheKey = str(overview.get("full_name") or "").lower()
+        cached = self._getCachedAbout(cacheKey)
+        if cached is not None:
+            return {**overview, **cached}
+        try:
+            payload = await self._summaryClient.completeJson(
+                ABOUT_SYSTEM_PROMPT,
+                json.dumps(
+                    {
+                        "full_name": overview.get("full_name"),
+                        "language": overview.get("language"),
+                        "topics": overview.get("topics") or [],
+                        "stars": overview.get("stars"),
+                        "about": overview.get("description"),
+                    },
+                    ensure_ascii=False,
+                ),
+                maxTokens=220,
+                temperature=0.3,
+            )
+            about = _cleanTagline(str((payload or {}).get("about") or ""))
+            if not about:
+                raise SummaryLlmError("模型未返回简体中文简介")
+            entry = {
+                "description": about,
+                "description_source": "llm",
+                "summary": None,
+                "summary_source": None,
+                "note": None,
+            }
+        except Exception as exc:  # noqa: BLE001 - 统一降级为元数据简介
+            # TODO:DEGRADED: 模型未配置/调用失败时按元数据拼一句中文简介并标注来源
+            logger.warning(
+                "简体中文简介生成失败 repo=%s reason=%s",
+                overview.get("full_name"),
+                type(exc).__name__,
+            )
+            tagline, _ = self._metadataSummary(overview)
+            entry = {
+                "description": tagline,
+                "description_source": "metadata",
+                "summary": None,
+                "summary_source": None,
+                "note": "简体中文简介生成失败，已按仓库元数据展示",
+            }
+        self._storeAbout(cacheKey, entry)
+        return {**overview, **entry}
+
     def _getCachedSummary(self, cacheKey: str) -> dict | None:
         with self._lock:
             entry = self._summaryCache.get(cacheKey)
@@ -287,6 +346,27 @@ class RepoOverviewService:
             for key in expired:
                 self._summaryCache.pop(key, None)
             self._summaryCache[cacheKey] = {"at": now, "payload": payload}
+
+    def _getCachedAbout(self, cacheKey: str) -> dict | None:
+        with self._lock:
+            entry = self._aboutCache.get(cacheKey)
+        if entry is None:
+            return None
+        if time.monotonic() - entry["at"] >= self._summaryTtlSec:
+            return None
+        return entry["payload"]
+
+    def _storeAbout(self, cacheKey: str, payload: dict) -> None:
+        now = time.monotonic()
+        with self._lock:
+            expired = [
+                key
+                for key, entry in self._aboutCache.items()
+                if now - entry["at"] >= self._summaryTtlSec
+            ]
+            for key in expired:
+                self._aboutCache.pop(key, None)
+            self._aboutCache[cacheKey] = {"at": now, "payload": payload}
 
     async def _summarize(self, overview: dict) -> tuple[str, str, str, str | None]:
         userPrompt = json.dumps(

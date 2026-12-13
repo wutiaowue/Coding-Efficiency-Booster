@@ -689,8 +689,6 @@ def test_recommendations_api(client, monkeypatch):
 def test_repo_preview_does_not_write_history(client, monkeypatch):
     runtime = client.app.state.runtime
     overview = dict(AI_OVERVIEW)
-    overview["summary"] = "## 项目概况\n中文概要内容"
-    overview["description"] = "中文一句话定位"
 
     monkeypatch.setattr(
         runtime.repoOverview,
@@ -698,15 +696,23 @@ def test_repo_preview_does_not_write_history(client, monkeypatch):
         lambda repoInput, forceRefresh=False: dict(overview, cached=False),
     )
 
-    async def fakeAttach(data):
-        return data
+    async def fakeAbout(data):
+        return dict(
+            data,
+            description="一个用于演示 GitHub 基础操作的示例仓库。",
+            description_source="llm",
+            summary=None,
+            summary_source=None,
+        )
 
-    monkeypatch.setattr(runtime.repoOverview, "attachSummary", fakeAttach)
+    monkeypatch.setattr(runtime.repoOverview, "attachAbout", fakeAbout)
 
     response = client.get("/api/v1/repos/preview?repo_url=octocat/Hello-World")
     assert response.status_code == 200
     data = response.json()["data"]
-    assert data["summary"].startswith("## 项目概况")
-    assert data["description"] == "中文一句话定位"
+    assert data["description"] == "一个用于演示 GitHub 基础操作的示例仓库。"
+    assert data["description_source"] == "llm"
+    # 弹窗只展示简体中文 About，不返回 5 章节项目总结
+    assert data["summary"] is None
     # 预览不写入历史总结记录
     assert runtime.store.listProjectSummaries(10) == []

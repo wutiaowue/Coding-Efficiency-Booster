@@ -664,7 +664,19 @@ function initRecommendPreviewCard() {
       showTitle: false,
       showRefresh: false,
       showFooter: false,
-      emptyText: "选择一张推荐卡片查看简体中文概要",
+      // 弹窗只展示简体中文 About 与核心字段，不再展示 5 章节项目总结
+      fields: [
+        "description",
+        "stars",
+        "branches",
+        "forks",
+        "open_issues",
+        "language",
+        "license",
+        "updated_at",
+        "default_branch",
+      ],
+      emptyText: "选择一张推荐卡片查看简体中文简介",
     },
     { onRetry: () => loadRecommendPreview() },
   );
@@ -681,7 +693,7 @@ async function openRecommendPreview(card) {
   const title = document.getElementById("recommendModalTitle");
   const sub = document.getElementById("recommendModalSub");
   if (title) title.textContent = preview.fullName;
-  if (sub) sub.textContent = `匹配度 ${card.dataset.score || "—"}% · 简体中文概要`;
+  if (sub) sub.textContent = `匹配度 ${card.dataset.score || "—"}% · 简体中文简介`;
   modal?.classList.remove("hidden");
   await loadRecommendPreview();
 }

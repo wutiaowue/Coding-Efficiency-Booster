@@ -557,10 +557,10 @@ paths:
   /api/v1/repos/preview:
     get:
       tags: [Repos]
-      summary: 推荐项目的简体中文概要预览
+      summary: 推荐项目的简体中文 About 预览
       description: |
-        供「项目推荐」卡片弹窗使用：读取仓库元数据并生成中文一句话定位与 5 章节总结，
-        但不写入历史总结记录，也不改变项目展示页的历史列表。
+        供「项目推荐」卡片弹窗使用：读取仓库元数据并把 About 改写为一句简体中文介绍，
+        不生成 5 章节项目总结，也不写入历史总结记录。
       operationId: previewRepoOverview
       parameters:
         - name: repo_url
@@ -573,7 +573,7 @@ paths:
             maxLength: 512
       responses:
         "200":
-          description: 仓库概况（含中文总结）
+          description: 仓库概况（`description` 为简体中文 About，`summary` 恒为 null）
           headers:
             X-Trace-Id:
               $ref: "#/components/headers/XTraceId"

@@ -441,3 +441,38 @@ def test_api_overview_missing_param(client):
     response = client.get("/api/v1/repos/overview")
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION_ERROR"
+
+def test_attach_about_uses_model_and_skips_sections(monkeypatch):
+    import asyncio
+
+    calls: list[str] = []
+    installGithub(monkeypatch, calls)
+    summary = FakeSummary({"about": "面向初学者的 GitHub 示例仓库，演示 Issue 与分支流程。"})
+    service = makeService(summary)
+    overview = service.getOverview("octocat/Hello-World")
+
+    data = asyncio.run(service.attachAbout(overview))
+    assert data["description"] == "面向初学者的 GitHub 示例仓库，演示 Issue 与分支流程。"
+    assert data["description_source"] == "llm"
+    assert data["summary"] is None
+    assert summary.calls == 1
+    assert '"about": "My first repository on GitHub!"' in summary.lastUserPrompt
+
+    cached = asyncio.run(service.attachAbout(overview))
+    assert cached["description"] == data["description"]
+    assert summary.calls == 1
+
+
+def test_attach_about_degrades_to_metadata(monkeypatch):
+    import asyncio
+
+    calls: list[str] = []
+    installGithub(monkeypatch, calls)
+    service = makeService(FakeSummary(error=RuntimeError("boom")))
+    overview = service.getOverview("octocat/Hello-World")
+
+    data = asyncio.run(service.attachAbout(overview))
+    assert data["description_source"] == "metadata"
+    assert data["summary"] is None
+    assert data["note"]
+    assert "Python 语言开源仓库" in data["description"]

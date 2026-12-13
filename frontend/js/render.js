@@ -90,26 +90,47 @@ export function renderEnvChips(system) {
   ].join("");
 }
 
-export function renderSessionList(sessions, currentSessionId) {
+const SESSION_COLLAPSE_LIMIT = 6;
+
+function renderSessionItem(session, currentSessionId) {
+  const active = session.id === currentSessionId ? "active" : "";
+  const status = session.last_task_status
+    ? `<span class="status ${session.last_task_status}" style="padding:1px 7px;font-size:10px;">${statusLabel(session.last_task_status)}</span>`
+    : '<span class="meta">空白会话</span>';
+  return `
+    <div class="session-item ${active}" data-action="select-session" data-id="${escapeHtml(session.id)}" tabindex="0">
+      <div class="title" title="${escapeHtml(session.title)}">${escapeHtml(session.title)}</div>
+      <div class="meta"><span>${session.task_count} 个任务</span>${status}</div>
+      <button class="session-delete" type="button" data-action="delete-session" data-id="${escapeHtml(session.id)}" title="删除会话" aria-label="删除会话">×</button>
+    </div>`;
+}
+
+/**
+ * 会话历史列表：超过 6 条时只展示最近 6 条，其余收进可展开区域。
+ * @param {{expanded?: boolean}} options 折叠状态由调用方维护
+ */
+export function renderSessionList(sessions, currentSessionId, options = {}) {
   // 空白会话只用于承接新任务，不在会话历史中展示；有任务后才进入列表
   const visible = sessions.filter((session) => (session.task_count || 0) > 0);
   if (!visible.length) {
     return `<div class="empty-state" style="margin-top:18px;font-size:12px;">暂无会话，点击上方开始</div>`;
   }
-  return visible
-    .map((session) => {
-      const active = session.id === currentSessionId ? "active" : "";
-      const status = session.last_task_status
-        ? `<span class="status ${session.last_task_status}" style="padding:1px 7px;font-size:10px;">${statusLabel(session.last_task_status)}</span>`
-        : '<span class="meta">空白会话</span>';
-      return `
-        <div class="session-item ${active}" data-action="select-session" data-id="${escapeHtml(session.id)}" tabindex="0">
-          <div class="title" title="${escapeHtml(session.title)}">${escapeHtml(session.title)}</div>
-          <div class="meta"><span>${session.task_count} 个任务</span>${status}</div>
-          <button class="session-delete" type="button" data-action="delete-session" data-id="${escapeHtml(session.id)}" title="删除会话" aria-label="删除会话">×</button>
-        </div>`;
-    })
-    .join("");
+  const collapsible = visible.length > SESSION_COLLAPSE_LIMIT;
+  const head = collapsible ? visible.slice(0, SESSION_COLLAPSE_LIMIT) : visible;
+  const extra = collapsible ? visible.slice(SESSION_COLLAPSE_LIMIT) : [];
+  const expanded = Boolean(options.expanded);
+  const headHtml = head.map((session) => renderSessionItem(session, currentSessionId)).join("");
+  const extraHtml = extra.length
+    ? `<div class="session-extra ${expanded ? "open" : ""}" aria-hidden="${expanded ? "false" : "true"}">
+        <div class="session-extra-inner" ${expanded ? "" : "inert"}>
+          ${extra.map((session) => renderSessionItem(session, currentSessionId)).join("")}
+        </div>
+      </div>
+      <button class="session-more" type="button" data-action="toggle-session-list" aria-expanded="${expanded}">
+        ${expanded ? "收起" : "展开更多"}
+      </button>`
+    : "";
+  return `${headHtml}${extraHtml}`;
 }
 
 export function renderBanner(system, sessions, currentSessionId) {

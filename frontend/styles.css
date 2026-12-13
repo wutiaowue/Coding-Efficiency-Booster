@@ -359,6 +359,41 @@ body.sidebar-resizing * {
   border-color: color-mix(in srgb, var(--red) 35%, var(--line));
 }
 
+/* 超出 6 条的会话收进可展开区域，用 grid-template-rows 实现平滑高度过渡 */
+.session-extra {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 220ms ease;
+}
+.session-extra.open { grid-template-rows: 1fr; }
+.session-extra-inner {
+  min-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.session-extra.open .session-extra-inner { opacity: 1; }
+
+.session-more {
+  margin: 10px 0 2px;
+  padding: 7px 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--faint);
+  font-family: inherit;
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: color var(--transition), border-color var(--transition), background var(--transition);
+}
+.session-more:hover,
+.session-more:focus-visible {
+  color: var(--ink);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .sidebar-foot {
   border-top: 1px solid var(--line);
   padding-top: 12px;

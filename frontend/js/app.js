@@ -21,7 +21,7 @@ import {
   renderProjectHistory,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-21";
+} from "./render.js?v=20261213-22";
 
 const state = {
   sessions: [],
@@ -69,6 +69,8 @@ const state = {
   system: null,
   settings: null,
   searchQuery: "",
+  // 会话历史超过 6 条时的展开状态；新增任务后自动回到折叠态
+  sessionListExpanded: false,
   submitting: false,
   streamStates: {},
 };
@@ -335,7 +337,32 @@ function renderSidebar() {
   document.getElementById("sessionList").innerHTML = renderSessionList(
     state.sessions,
     state.currentSessionId,
+    { expanded: state.sessionListExpanded },
   );
+  revealActiveSession();
+}
+
+/** 让当前会话始终处于可见区域：新增会话后自动滚动到该条目 */
+function revealActiveSession() {
+  const item = document.querySelector("#sessionList .session-item.active");
+  if (item) item.scrollIntoView({ block: "nearest" });
+}
+
+/** 就地切换折叠状态，避免重建列表导致高度过渡动画被打断 */
+function toggleSessionList(button) {
+  const extra = document.querySelector("#sessionList .session-extra");
+  if (!extra) return;
+  state.sessionListExpanded = !state.sessionListExpanded;
+  const expanded = state.sessionListExpanded;
+  const inner = extra.querySelector(".session-extra-inner");
+  extra.classList.toggle("open", expanded);
+  extra.setAttribute("aria-hidden", expanded ? "false" : "true");
+  if (inner) inner.inert = !expanded;
+  const trigger = button || document.querySelector("#sessionList .session-more");
+  if (trigger) {
+    trigger.setAttribute("aria-expanded", String(expanded));
+    trigger.textContent = expanded ? "收起" : "展开更多";
+  }
 }
 
 function renderHeader() {
@@ -1735,6 +1762,8 @@ async function submitTask() {
     renderTaskArea();
     streams.open(newTask.id);
     showToast(`任务已创建${sessionTitle ? `（${sessionTitle}）` : ""}`, "ok");
+    // 新会话/新任务会改变会话顺序，回到折叠态以保证新条目出现在可见区域
+    state.sessionListExpanded = false;
     await Promise.all([loadSessions(), refreshSessionSummary(sessionId)]);
     refreshTaskDetail(newTask.id, true);
   } catch (error) {
@@ -1997,6 +2026,9 @@ function bindEvents() {
     } else if (action === "delete-session") {
       event.stopPropagation();
       await deleteSession(target.dataset.id);
+    } else if (action === "toggle-session-list") {
+      event.stopPropagation();
+      toggleSessionList(target);
     } else if (action === "submit-task") {
       await submitTask();
     } else if (action === "toggle-task") {

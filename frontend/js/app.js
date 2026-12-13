@@ -1,8 +1,13 @@
-import { api, ApiError, streamAiChat } from "./api.js?v=20261213-16";
-import { initTheme } from "./theme.js?v=20261213-16";
-import { TaskStreamManager } from "./stream.js?v=20261213-16";
-import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-16";
-import { renderMarkdown } from "./utils/markdown.js?v=20261213-16";
+import { api, ApiError, streamAiChat } from "./api.js?v=20261213-17";
+import { initTheme } from "./theme.js?v=20261213-17";
+import { TaskStreamManager } from "./stream.js?v=20261213-17";
+import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-17";
+import { renderMarkdown } from "./utils/markdown.js?v=20261213-17";
+import {
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_STORAGE_KEY,
+  clampSidebarWidth,
+} from "./utils/layout.js?v=20261213-17";
 import {
   escapeHtml,
   formatTime,
@@ -13,7 +18,7 @@ import {
   renderProjectHistory,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-16";
+} from "./render.js?v=20261213-17";
 
 const state = {
   sessions: [],
@@ -81,6 +86,7 @@ let historyRequestSeq = 0;
 let aiHistorySeq = 0;
 let aiRenderTimer = null;
 let aiHistorySearchTimer = null;
+let sessionPress = null;
 let projectCard = null;
 const refreshTimers = new Map();
 
@@ -150,6 +156,93 @@ function updateConnState() {
     el.textContent = "实时连接待命";
     el.className = "chip chip-stream";
   }
+}
+
+/* ---------------- 侧边栏宽度拖拽 ---------------- */
+
+function applySidebarWidth(width) {
+  document
+    .querySelector(".app-shell")
+    ?.style.setProperty("--sidebar-width", `${width}px`);
+}
+
+function initSidebarResize() {
+  const handle = document.getElementById("sidebarResizer");
+  const sidebar = document.getElementById("appSidebar");
+  if (!handle || !sidebar) return;
+  const stored = Number(localStorage.getItem(SIDEBAR_STORAGE_KEY));
+  const hasStored = Number.isFinite(stored) && stored > 0;
+  const measured = sidebar.getBoundingClientRect().width;
+  let currentWidth = clampSidebarWidth(
+    hasStored ? stored : measured || SIDEBAR_DEFAULT_WIDTH,
+    window.innerWidth,
+  );
+  if (hasStored) applySidebarWidth(currentWidth);
+  if (window.matchMedia("(max-width: 760px)").matches) return;
+
+  let dragging = false;
+  let startX = 0;
+  let startWidth = currentWidth;
+
+  const persist = () => localStorage.setItem(SIDEBAR_STORAGE_KEY, String(currentWidth));
+  const onMove = (event) => {
+    if (!dragging) return;
+    currentWidth = clampSidebarWidth(
+      startWidth + event.clientX - startX,
+      window.innerWidth,
+    );
+    applySidebarWidth(currentWidth);
+  };
+  const stopDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove("dragging");
+    document.body.classList.remove("sidebar-resizing");
+    handle.removeEventListener("pointermove", onMove);
+    handle.removeEventListener("pointerup", stopDrag);
+    handle.removeEventListener("pointercancel", stopDrag);
+    persist();
+  };
+
+  handle.addEventListener("pointerdown", (event) => {
+    if (window.matchMedia("(max-width: 760px)").matches) return;
+    event.preventDefault();
+    dragging = true;
+    startX = event.clientX;
+    startWidth = currentWidth;
+    handle.classList.add("dragging");
+    document.body.classList.add("sidebar-resizing");
+    handle.setPointerCapture?.(event.pointerId);
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", stopDrag);
+    handle.addEventListener("pointercancel", stopDrag);
+  });
+
+  handle.addEventListener("dblclick", () => {
+    currentWidth = SIDEBAR_DEFAULT_WIDTH;
+    applySidebarWidth(currentWidth);
+    persist();
+  });
+
+  handle.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    currentWidth = clampSidebarWidth(
+      currentWidth + (event.key === "ArrowLeft" ? -16 : 16),
+      window.innerWidth,
+    );
+    applySidebarWidth(currentWidth);
+    persist();
+  });
+
+  window.addEventListener("resize", () => {
+    if (window.matchMedia("(max-width: 760px)").matches) return;
+    const clamped = clampSidebarWidth(currentWidth, window.innerWidth);
+    if (clamped !== currentWidth) {
+      currentWidth = clamped;
+      applySidebarWidth(currentWidth);
+    }
+  });
 }
 
 /* ---------------- 渲染 ---------------- */
@@ -961,20 +1054,23 @@ function renderAiQuotes() {
       .join("")}`;
 }
 
-/** 在项目展示页拖拽选中文字后自动引用，并用 CSS Highlight 标记范围。 */
+/** 在项目展示页或侧边栏拖拽选中文字后自动引用，并用 CSS Highlight 标记范围。 */
 function handleAiSelection() {
   const ai = state.ai;
   if (!ai.open) return;
   const panel = document.getElementById("aiPanel");
   const view = document.getElementById("projectsView");
-  if (!view) return;
+  const sidebar = document.getElementById("appSidebar");
+  if (!view && !sidebar) return;
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || !selection.rangeCount) return;
   const anchor = selection.anchorNode;
   const focus = selection.focusNode;
   if (!anchor || !focus) return;
   if (panel?.contains(anchor) || panel?.contains(focus)) return;
-  if (!view.contains(anchor) || !view.contains(focus)) return;
+  const inView = view?.contains(anchor) && view?.contains(focus);
+  const inSidebar = sidebar?.contains(anchor) && sidebar?.contains(focus);
+  if (!inView && !inSidebar) return;
   const text = selection.toString().trim();
   if (!text || text.length > 4000) return;
   if (ai.quotes.some((quote) => quote.text === text)) return;
@@ -1827,6 +1923,20 @@ function bindEvents() {
     if (!target) return;
     const action = target.dataset.action;
     if (action === "select-session") {
+      // 拖拽划词或已选中该条目文本时不切换会话，避免重建列表打断选区
+      const moved =
+        sessionPress &&
+        (Math.abs(event.clientX - sessionPress.x) > 4 ||
+          Math.abs(event.clientY - sessionPress.y) > 4);
+      const selection = window.getSelection();
+      const selectingInside =
+        selection &&
+        !selection.isCollapsed &&
+        selection.toString().trim() &&
+        selection.anchorNode &&
+        target.contains(selection.anchorNode);
+      sessionPress = null;
+      if (moved || selectingInside) return;
       await selectSession(target.dataset.id);
     } else if (action === "delete-session") {
       event.stopPropagation();
@@ -1974,7 +2084,13 @@ function bindEvents() {
     if (event.target === settingsModal) settingsModal.classList.add("hidden");
   });
 
-  // 拖拽选中项目展示页内容后自动引用（延后读取，等待浏览器完成选区更新）
+  // 记录会话条目的按下位置，用于区分点击切换与拖拽划词
+  document.addEventListener("mousedown", (event) => {
+    const item = event.target.closest?.(".session-item");
+    sessionPress = item ? { x: event.clientX, y: event.clientY } : null;
+  });
+
+  // 拖拽选中项目展示页或侧边栏内容后自动引用（延后读取，等待浏览器完成选区更新）
   document.addEventListener("mouseup", () => {
     window.setTimeout(handleAiSelection, 0);
   });
@@ -2010,6 +2126,7 @@ async function pollRunningTasks() {
 
 async function bootstrap() {
   initTheme();
+  initSidebarResize();
   initProjectCard();
   bindEvents();
   setView("workbench");

@@ -6,7 +6,7 @@
  * 不解析原始 HTML，链接仅允许 http/https。
  */
 
-import { escapeHtml } from "./format.js?v=20261213-16";
+import { escapeHtml } from "./format.js?v=20261213-17";
 
 const INLINE_CODE = /`([^`\n]+)`/g;
 const CODE_PLACEHOLDER = /\u0000(\d+)\u0000/g;

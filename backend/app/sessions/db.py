@@ -143,6 +143,21 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_session
     ON chat_messages (session_id, created_at);
+
+CREATE TABLE IF NOT EXISTS project_favorites (
+    id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    full_name TEXT NOT NULL,
+    repo_url TEXT NOT NULL,
+    tagline TEXT,
+    language TEXT,
+    stars INTEGER NOT NULL DEFAULT 0,
+    cover_url TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_favorites_created
+    ON project_favorites (created_at DESC);
 """
 
 

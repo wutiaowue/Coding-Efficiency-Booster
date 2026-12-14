@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# GitHub 仓库标识：owner/repo，仅允许字母数字与 . _ -
+REPO_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
 class SettingsUpdate(BaseModel):
@@ -65,6 +69,27 @@ class ProjectSummaryTitleUpdate(BaseModel):
             raise ValueError("历史总结名称不能为空")
         if len(stripped) > 100:
             raise ValueError("历史总结名称不能超过 100 字")
+        return stripped
+
+
+class FavoriteCreate(BaseModel):
+    """收藏项目：仅保存项目实体的基础展示信息。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: str = Field(min_length=3, max_length=200)
+    repo_url: str = Field(default="", max_length=512)
+    tagline: str | None = Field(default=None, max_length=500)
+    language: str | None = Field(default=None, max_length=60)
+    stars: int = Field(default=0, ge=0)
+    cover_url: str | None = Field(default=None, max_length=512)
+
+    @field_validator("full_name")
+    @classmethod
+    def validateFullName(cls, value: str) -> str:
+        stripped = value.strip()
+        if not REPO_NAME_PATTERN.match(stripped):
+            raise ValueError("项目标识必须为 owner/repo 形式")
         return stripped
 
 

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <title>编码提效助手</title>
-  <link rel="stylesheet" href="./styles.css?v=20261213-40" />
+  <link rel="stylesheet" href="./styles.css?v=20261213-41" />
 </head>
 <body>
   <div class="app-shell">
@@ -26,6 +26,10 @@
         <button class="nav-item" type="button" data-action="switch-view" data-view="projects">
           <span class="nav-icon" aria-hidden="true">▤</span>
           <span class="nav-label">项目展示</span>
+        </button>
+        <button class="nav-item" type="button" data-action="switch-view" data-view="favorites">
+          <span class="nav-icon" aria-hidden="true">★</span>
+          <span class="nav-label">我的收藏</span>
         </button>
         <button class="nav-item" type="button" data-action="switch-view" data-view="recommendations">
           <span class="nav-icon" aria-hidden="true">✦</span>
@@ -121,6 +125,20 @@
                 <div id="projectCardHost" class="project-card-host"></div>
               </section>
             </div>
+          </section>
+        </div>
+
+        <div id="favoritesView" class="hidden">
+          <section class="projects-view">
+            <div class="projects-head">
+              <h2>我的收藏</h2>
+              <p class="sub">在「项目展示」历史记录或「项目推荐」卡片上点击星标即可收藏项目；收藏数据保存在本地 SQLite，刷新页面或重启服务后仍保留。</p>
+            </div>
+            <div class="favorites-toolbar">
+              <div class="favorites-count" id="favoritesCount">尚未收藏项目</div>
+              <button class="btn btn-ghost btn-small" type="button" data-action="refresh-favorites">刷新收藏</button>
+            </div>
+            <div id="favoritesList"></div>
           </section>
         </div>
 
@@ -318,6 +336,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261213-42"></script>
+  <script type="module" src="./js/app.js?v=20261213-45"></script>
 </body>
 </html>

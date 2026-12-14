@@ -409,6 +409,46 @@ async def test_session_title_rename_and_persistence(tmp_path):
     assert excInfo.value.code == "NOT_FOUND"
 
 
+def test_favorites_persist_across_reopen(tmp_path):
+    store = makeStore(tmp_path)
+    first = store.addFavorite(
+        "pallets/click",
+        "https://github.com/pallets/click",
+        tagline="命令行框架",
+        language="Python",
+        stars=15000,
+        coverUrl="https://github.com/pallets.png?size=128",
+    )
+    second = store.addFavorite(
+        "pallets/flask",
+        "https://github.com/pallets/flask",
+        tagline="轻量 Web 框架",
+    )
+    assert len(store.listFavorites()) == 2
+
+    # 重复收藏同一仓库：复用 ID，不新增记录
+    again = store.addFavorite(
+        "Pallets/Click",
+        "https://github.com/pallets/click",
+        tagline="更新后的简介",
+    )
+    assert again["id"] == first["id"]
+    assert len(store.listFavorites()) == 2
+
+    # 重新打开数据库：收藏仍在，且按收藏时间倒序
+    reopened = makeStore(tmp_path)
+    items = reopened.listFavorites()
+    assert [item["id"] for item in items] == [second["id"], first["id"]]
+    assert items[1]["tagline"] == "更新后的简介"
+
+    # 按仓库标识删除同样生效
+    reopened.removeFavorite("pallets/click")
+    assert [item["id"] for item in reopened.listFavorites()] == [second["id"]]
+    with pytest.raises(ApiError) as excInfo:
+        reopened.removeFavorite("pallets/click")
+    assert excInfo.value.code == "NOT_FOUND"
+
+
 def test_project_summary_pin_and_delete(tmp_path, monkeypatch):
     store = makeStore(tmp_path)
     stamps = iter(

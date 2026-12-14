@@ -109,6 +109,10 @@ export const api = {
     }),
   deleteProjectSummary: (summaryId) =>
     request("DELETE", `/api/v1/repos/summaries/${encodeURIComponent(summaryId)}`),
+  listFavorites: () => request("GET", "/api/v1/favorites"),
+  addFavorite: (payload) => request("POST", "/api/v1/favorites", { body: payload }),
+  removeFavorite: (favoriteId) =>
+    request("DELETE", `/api/v1/favorites/${encodeURIComponent(favoriteId)}`),
   getRecommendations: ({ limit = 6, refresh = false } = {}) =>
     request(
       "GET",

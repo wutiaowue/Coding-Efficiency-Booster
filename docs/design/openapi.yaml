@@ -945,6 +945,88 @@ paths:
                   repo: search
                 trace_id: trc_01H...
 
+  /api/v1/favorites:
+    get:
+      tags: [Favorites]
+      summary: 我的收藏列表
+      description: |
+        返回本地 SQLite 中保存的收藏项目，按收藏时间倒序；刷新页面或重启服务后仍保留。
+        收藏只针对项目实体，不涉及会话。
+      operationId: listFavorites
+      responses:
+        "200":
+          description: 收藏项目列表（无收藏时为空数组）
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FavoriteListResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Favorites]
+      summary: 收藏项目
+      description: |
+        按 owner/repo 收藏一个项目；同一仓库重复收藏不新增记录，只刷新简介、语言与星数。
+        `repo_url` 缺省或非法时按 `full_name` 补全为 `https://github.com/{owner}/{repo}`；
+        `cover_url` 缺省时取仓库所有者的 GitHub 头像地址。
+      operationId: addFavorite
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FavoriteCreate"
+      responses:
+        "201":
+          description: 收藏成功（重复收藏返回同一条记录）
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FavoriteResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/favorites/{favoriteId}:
+    delete:
+      tags: [Favorites]
+      summary: 取消收藏
+      description: 按收藏记录 ID（`fav_` 前缀）或 `owner/repo` 删除收藏；记录不存在返回 404。
+      operationId: removeFavorite
+      parameters:
+        - name: favoriteId
+          in: path
+          required: true
+          description: 收藏记录 ID 或 owner/repo
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "204":
+          description: 取消收藏成功，无响应体
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/v1/ai/chat/history:
     get:
       tags: [AI]
@@ -1915,6 +1997,84 @@ components:
           $ref: "#/components/schemas/RecommendationData"
         trace_id:
           type: string
+
+    FavoriteItem:
+      type: object
+      required: [id, full_name, repo_url, stars, created_at]
+      properties:
+        id:
+          type: string
+          description: 收藏记录 ID（fav_ 前缀）
+        full_name:
+          type: string
+          description: owner/repo
+        repo_url:
+          type: string
+        tagline:
+          type: string
+          nullable: true
+        language:
+          type: string
+          nullable: true
+        stars:
+          type: integer
+          minimum: 0
+        cover_url:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    FavoriteListResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/FavoriteItem"
+        trace_id:
+          type: string
+
+    FavoriteResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/FavoriteItem"
+        trace_id:
+          type: string
+
+    FavoriteCreate:
+      type: object
+      required: [full_name]
+      properties:
+        full_name:
+          type: string
+          description: owner/repo
+          minLength: 3
+          maxLength: 200
+          pattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+        repo_url:
+          type: string
+          maxLength: 512
+        tagline:
+          type: string
+          nullable: true
+          maxLength: 500
+        language:
+          type: string
+          nullable: true
+          maxLength: 60
+        stars:
+          type: integer
+          minimum: 0
+          default: 0
+        cover_url:
+          type: string
+          nullable: true
+          maxLength: 512
 
     ProjectSummaryDetailResponse:
       type: object

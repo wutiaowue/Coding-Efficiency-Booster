@@ -20,13 +20,14 @@ import {
   renderChatComposer,
   renderChatThread,
   renderEnvChips,
+  renderFavorites,
   renderInputCard,
   renderProjectHistory,
   renderRecommendations,
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-37";
+} from "./render.js?v=20261213-39";
 
 const state = {
   sessions: [],
@@ -79,6 +80,13 @@ const state = {
     loading: false,
     error: "",
     data: null,
+    loaded: false,
+  },
+  // 我的收藏：items 为后端返回的收藏项目，star 状态由 full_name 小写匹配
+  favorites: {
+    items: [],
+    loading: false,
+    error: "",
     loaded: false,
   },
   chat: {
@@ -423,6 +431,7 @@ function renderInput() {
 const VIEW_HOSTS = {
   workbench: "workbenchView",
   projects: "projectsView",
+  favorites: "favoritesView",
   recommendations: "recommendView",
 };
 
@@ -457,6 +466,7 @@ function renderProjectHistoryArea() {
     error: projects.historyError,
     expanded: projects.historyExpanded,
     query,
+    favoriteSlugs: favoriteSlugMap(),
   });
   const count = document.getElementById("projectHistoryCount");
   if (count) {
@@ -629,6 +639,129 @@ async function deleteProjectHistory(summaryId) {
   }
 }
 
+/* ---------------- 我的收藏 ---------------- */
+
+/** 收藏状态索引：仓库全名小写 → 收藏记录 ID，供历史列表、推荐卡片与收藏页共用 */
+function favoriteSlugMap() {
+  const map = new Map();
+  for (const item of state.favorites.items) {
+    const slug = String(item.full_name || "").toLowerCase();
+    if (slug) map.set(slug, item.id);
+  }
+  return map;
+}
+
+function renderFavoritesArea() {
+  const host = document.getElementById("favoritesList");
+  if (!host) return;
+  const favorites = state.favorites;
+  host.innerHTML = renderFavorites(favorites.items, {
+    loading: favorites.loading,
+    error: favorites.error,
+  });
+  const count = document.getElementById("favoritesCount");
+  if (count) {
+    if (favorites.loading && !favorites.items.length) count.textContent = "正在加载收藏…";
+    else if (favorites.error && !favorites.items.length) count.textContent = "收藏加载失败";
+    else if (!favorites.items.length) count.textContent = "尚未收藏项目";
+    else count.textContent = `共 ${favorites.items.length} 个收藏项目`;
+  }
+}
+
+/** 拉取收藏列表：进入视图时按需加载，刷新按钮强制重新拉取 */
+async function loadFavorites(options = {}) {
+  const favorites = state.favorites;
+  if (favorites.loading) return;
+  if (favorites.loaded && !options.refresh) {
+    renderFavoritesArea();
+    return;
+  }
+  favorites.loading = true;
+  favorites.error = "";
+  renderFavoritesArea();
+  try {
+    const payload = await api.listFavorites();
+    favorites.items = Array.isArray(payload?.data) ? payload.data : [];
+    favorites.loaded = true;
+  } catch (error) {
+    favorites.error = error.message || "收藏加载失败";
+    if (!favorites.items.length) favorites.loaded = false;
+  } finally {
+    favorites.loading = false;
+    renderFavoritesArea();
+    // 星标状态在各列表间共享，加载完成后同步刷新
+    renderProjectHistoryArea();
+    renderRecommendArea();
+  }
+}
+
+/** 正在请求中的收藏操作：同一项目在请求返回前不重复提交 */
+const favoritePendingSlugs = new Set();
+
+/** 收藏/取消收藏：先就地更新状态保证 100ms 内反馈，失败再回滚 */
+async function toggleFavorite(button) {
+  const name = String(button?.dataset?.name || "").trim();
+  if (!name) return;
+  const slug = name.toLowerCase();
+  if (favoritePendingSlugs.has(slug)) return;
+  favoritePendingSlugs.add(slug);
+  const previous = state.favorites.items.slice();
+  const existing = previous.find(
+    (item) => String(item.full_name || "").toLowerCase() === slug,
+  );
+  const applyItems = () => {
+    renderFavoritesArea();
+    renderProjectHistoryArea();
+    renderRecommendArea();
+  };
+  try {
+    if (existing) {
+      state.favorites.items = previous.filter(
+        (item) => String(item.full_name || "").toLowerCase() !== slug,
+      );
+      applyItems();
+      await api.removeFavorite(existing.id || name);
+      showToast("已取消收藏", "ok");
+      return;
+    }
+    const repoUrl = String(button.dataset.repo || "").trim() || `https://github.com/${name}`;
+    const optimistic = {
+      id: `pending:${slug}`,
+      full_name: name,
+      repo_url: repoUrl,
+      tagline: button.dataset.tagline || "",
+      language: button.dataset.language || "",
+      stars: Number(button.dataset.stars) || 0,
+      cover_url: `https://github.com/${name.split("/")[0]}.png?size=128`,
+      created_at: new Date().toISOString(),
+    };
+    state.favorites.items = [optimistic, ...previous];
+    applyItems();
+    const payload = await api.addFavorite({
+      full_name: name,
+      repo_url: repoUrl,
+      tagline: optimistic.tagline,
+      language: optimistic.language,
+      stars: optimistic.stars,
+    });
+    const saved = payload?.data || optimistic;
+    state.favorites.items = [
+      saved,
+      ...state.favorites.items.filter(
+        (item) => String(item.full_name || "").toLowerCase() !== slug,
+      ),
+    ];
+    applyItems();
+    showToast("已加入我的收藏", "ok");
+  } catch (error) {
+    state.favorites.items = previous;
+    applyItems();
+    showToast(error.message || "收藏操作失败", "error");
+  } finally {
+    favoritePendingSlugs.delete(slug);
+  }
+}
+
 /* ---------------- 项目推荐 ---------------- */
 
 function renderRecommendArea() {
@@ -639,6 +772,7 @@ function renderRecommendArea() {
     loading: reco.loading,
     error: reco.error,
     reason: reco.data?.reason,
+    favoriteSlugs: favoriteSlugMap(),
   });
   const profileHost = document.getElementById("recommendProfile");
   if (profileHost) {
@@ -1557,6 +1691,11 @@ function setView(view, options = {}) {
   if (next === "recommendations") {
     setAiOpen(false);
     loadRecommendations();
+    return;
+  }
+  if (next === "favorites") {
+    setAiOpen(false);
+    loadFavorites();
     return;
   }
   if (next !== "projects") {
@@ -2660,6 +2799,12 @@ function bindEvents() {
       await generateProject();
     } else if (action === "refresh-recommendations") {
       await loadRecommendations({ refresh: true });
+    } else if (action === "toggle-favorite") {
+      // 星标可能嵌在可点击卡片内，阻止冒泡避免同时打开项目简介或历史记录
+      event.stopPropagation();
+      await toggleFavorite(target);
+    } else if (action === "refresh-favorites") {
+      await loadFavorites({ refresh: true });
     } else if (action === "open-recommend-preview") {
       // 拖拽划词时不弹窗，避免打断选区
       const selection = window.getSelection();
@@ -2741,6 +2886,18 @@ function bindEvents() {
       document.getElementById("settingsModal").classList.add("hidden");
     }
   });
+
+  // 封面图加载失败时隐藏图片，露出底层的首字母回退块
+  document.addEventListener(
+    "error",
+    (event) => {
+      const img = event.target;
+      if (img instanceof HTMLImageElement && img.classList.contains("favorite-cover-img")) {
+        img.classList.add("is-broken");
+      }
+    },
+    true,
+  );
 
   document.addEventListener("input", (event) => {
     if (event.target.id === "sessionSearch") {
@@ -2836,6 +2993,8 @@ function bindEvents() {
     }
     // 项目名称本身就是跳转链接：保留浏览器原生回车跳转，不触发概要弹窗
     if (event.target.closest?.(".recommend-name-link")) return;
+    // 收藏星标自身处理回车/空格，不触发卡片概要弹窗
+    if (event.target.closest?.(".favorite-toggle")) return;
     const recommendCard = event.target.closest?.(
       '.recommend-card[data-action="open-recommend-preview"]',
     );
@@ -2922,7 +3081,7 @@ async function bootstrap() {
   setAiButtonState();
   renderHeader();
   renderSidebar();
-  await Promise.allSettled([refreshSystemStatus(), loadSessions()]);
+  await Promise.allSettled([refreshSystemStatus(), loadSessions(), loadFavorites()]);
   if (!state.currentSessionId && state.sessions.length) {
     await selectSession(state.sessions[0].id);
   } else {

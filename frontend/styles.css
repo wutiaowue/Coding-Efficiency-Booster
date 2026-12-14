@@ -1287,6 +1287,213 @@ body.sidebar-resizing * {
 .recommend-state.error { border-color: color-mix(in srgb, var(--red) 35%, var(--line)); }
 .recommend-state.error .recommend-state-title { color: var(--red); }
 
+/* ============ 我的收藏 ============ */
+.favorites-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.favorites-count {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--faint);
+}
+.favorites-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+.favorite-card {
+  display: flex;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  transition: border-color var(--transition), transform var(--transition);
+}
+.favorite-card:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+.favorite-card.is-skeleton {
+  border-style: dashed;
+}
+.favorite-cover {
+  position: relative;
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, var(--accent-soft), var(--surface-2));
+  overflow: hidden;
+}
+.favorite-cover-fallback {
+  font-family: var(--mono);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--accent-strong);
+  text-transform: uppercase;
+}
+.favorite-cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.favorite-cover-img.is-broken { display: none; }
+.favorite-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.favorite-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.favorite-name {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+  word-break: break-all;
+  transition: color var(--transition);
+}
+.favorite-name:hover,
+.favorite-name:focus-visible {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+.favorite-tagline {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  /* 固定两行高度：简介长短不同时卡片高度仍然一致 */
+  min-height: 3.1em;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.favorite-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: auto;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+.favorites-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 36px 20px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+.favorites-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.favorites-empty-icon svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.favorites-empty-title { font-weight: 650; color: var(--ink); }
+.favorites-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.favorites-empty.error { border-color: color-mix(in srgb, var(--red) 35%, var(--line)); }
+.favorites-empty.error .favorites-empty-title { color: var(--red); }
+
+/* 收藏星标：历史记录、推荐卡片与收藏卡片共用一套按钮样式 */
+.favorite-toggle {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  transition: color var(--transition), background var(--transition), border-color var(--transition), transform var(--transition), opacity var(--transition);
+}
+.favorite-toggle svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+.favorite-toggle:hover {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.favorite-toggle:active { transform: scale(0.9); }
+.favorite-toggle.on { color: var(--amber); }
+.favorite-toggle.on svg { fill: currentColor; }
+.favorite-toggle.on:hover {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  border-color: color-mix(in srgb, var(--amber) 32%, transparent);
+}
+/* 历史总结条目内：与右侧三点按钮并排，默认隐藏、悬停显现 */
+.favorite-toggle-inline {
+  position: absolute;
+  top: 8px;
+  right: 38px;
+  width: 24px;
+  height: 24px;
+  opacity: 0;
+}
+.project-history-item:hover .favorite-toggle-inline,
+.project-history-item:focus-within .favorite-toggle-inline,
+.favorite-toggle-inline:focus,
+.favorite-toggle-inline.on { opacity: 1; }
+@media (hover: none) {
+  .favorite-toggle-inline { opacity: 1; }
+}
+/* 推荐卡片底栏内的星标：随底栏右对齐 */
+.recommend-foot .favorite-toggle {
+  width: 22px;
+  height: 22px;
+  margin: -3px -5px -3px 0;
+}
+
 /* 左右两栏：左栏地址输入 + 历史总结记录，右栏总结内容 */
 .projects-layout {
   display: grid;
@@ -1354,7 +1561,7 @@ body.sidebar-resizing * {
   flex-direction: column;
   gap: 4px;
   width: 100%;
-  padding: 10px 30px 10px 11px;
+  padding: 10px 68px 10px 11px;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;

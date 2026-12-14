@@ -358,6 +358,27 @@ class ProjectSummaryTitleResponse(BaseModel):
     trace_id: str
 
 
+class FavoriteItem(BaseModel):
+    id: str
+    full_name: str
+    repo_url: str
+    tagline: str | None = None
+    language: str | None = None
+    stars: int = 0
+    cover_url: str | None = None
+    created_at: str
+
+
+class FavoriteListResponse(BaseModel):
+    data: list[FavoriteItem]
+    trace_id: str
+
+
+class FavoriteResponse(BaseModel):
+    data: FavoriteItem
+    trace_id: str
+
+
 class RecommendationItem(BaseModel):
     id: str
     full_name: str

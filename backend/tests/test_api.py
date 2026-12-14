@@ -16,6 +16,63 @@ def test_write_requires_idempotency_key(client):
     assert response.json()["code"] == "IDEMPOTENCY_KEY_REQUIRED"
 
 
+def test_favorites_add_list_and_delete(client, keyFactory):
+    created = client.post(
+        "/api/v1/favorites",
+        json={
+            "full_name": "pallets/click",
+            "tagline": "命令行框架",
+            "language": "Python",
+            "stars": 15000,
+        },
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert created.status_code == 201
+    favorite = created.json()["data"]
+    assert favorite["full_name"] == "pallets/click"
+    assert favorite["repo_url"] == "https://github.com/pallets/click"
+    assert favorite["cover_url"].startswith("https://github.com/pallets.png")
+    assert favorite["tagline"] == "命令行框架"
+
+    listing = client.get("/api/v1/favorites")
+    assert listing.status_code == 200
+    items = listing.json()["data"]
+    assert [item["id"] for item in items] == [favorite["id"]]
+
+    # 重复收藏同一仓库不会产生重复记录，返回同一个收藏 ID
+    again = client.post(
+        "/api/v1/favorites",
+        json={"full_name": "pallets/click", "tagline": "更新后的简介"},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert again.status_code == 201
+    assert again.json()["data"]["id"] == favorite["id"]
+    assert again.json()["data"]["tagline"] == "更新后的简介"
+    assert len(client.get("/api/v1/favorites").json()["data"]) == 1
+
+    deleted = client.delete(
+        f"/api/v1/favorites/{favorite['id']}",
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert deleted.status_code == 204
+    assert client.get("/api/v1/favorites").json()["data"] == []
+
+    missing = client.delete(
+        "/api/v1/favorites/fav_missing",
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "NOT_FOUND"
+
+    invalid = client.post(
+        "/api/v1/favorites",
+        json={"full_name": "not-a-repo"},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert invalid.status_code == 422
+    assert invalid.json()["code"] == "VALIDATION_ERROR"
+
+
 def test_idempotency_replay_and_reuse(client, keyFactory):
     key = keyFactory()
     first = client.post("/api/v1/sessions", json={}, headers={"Idempotency-Key": key})

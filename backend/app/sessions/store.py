@@ -754,6 +754,103 @@ class SqliteStore:
             "summaries": summaries,
         }
 
+    # ---------- 我的收藏（项目实体） ----------
+
+    @staticmethod
+    def _toFavorite(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "full_name": row["full_name"],
+            "repo_url": row["repo_url"],
+            "tagline": row["tagline"],
+            "language": row["language"],
+            "stars": int(row["stars"]),
+            "cover_url": row["cover_url"],
+            "created_at": row["created_at"],
+        }
+
+    def listFavorites(self) -> list[dict[str, Any]]:
+        """按收藏时间倒序返回全部收藏项目。"""
+        rows = self._rows(
+            "SELECT * FROM project_favorites ORDER BY created_at DESC, rowid DESC"
+        )
+        return [self._toFavorite(row) for row in rows]
+
+    def addFavorite(
+        self,
+        fullName: str,
+        repoUrl: str,
+        *,
+        tagline: str | None = None,
+        language: str | None = None,
+        stars: int = 0,
+        coverUrl: str | None = None,
+    ) -> dict[str, Any]:
+        """收藏一个项目；同一仓库重复收藏时刷新描述信息但不改变收藏时间。"""
+        slug = fullName.strip().lower()
+        now = utcNowIso()
+        with self._lock:
+            row = self._row(
+                "SELECT id, created_at FROM project_favorites WHERE slug = ?", (slug,)
+            )
+            if row is None:
+                favoriteId = newId("fav")
+                createdAt = now
+                self._db.execute(
+                    "INSERT INTO project_favorites (id, slug, full_name, repo_url,"
+                    " tagline, language, stars, cover_url, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        favoriteId,
+                        slug,
+                        fullName.strip(),
+                        repoUrl,
+                        tagline,
+                        language,
+                        int(stars or 0),
+                        coverUrl,
+                        createdAt,
+                    ),
+                )
+            else:
+                favoriteId = row["id"]
+                createdAt = row["created_at"]
+                self._db.execute(
+                    "UPDATE project_favorites SET full_name = ?, repo_url = ?, tagline = ?,"
+                    " language = ?, stars = ?, cover_url = ? WHERE id = ?",
+                    (
+                        fullName.strip(),
+                        repoUrl,
+                        tagline,
+                        language,
+                        int(stars or 0),
+                        coverUrl,
+                        favoriteId,
+                    ),
+                )
+            self._commit()
+        return {
+            "id": favoriteId,
+            "full_name": fullName.strip(),
+            "repo_url": repoUrl,
+            "tagline": tagline,
+            "language": language,
+            "stars": int(stars or 0),
+            "cover_url": coverUrl,
+            "created_at": createdAt,
+        }
+
+    def removeFavorite(self, favoriteId: str) -> None:
+        """取消收藏；支持按收藏 ID 或仓库标识（owner/repo）删除。"""
+        with self._lock:
+            cursor = self._db.execute(
+                "DELETE FROM project_favorites WHERE id = ? OR slug = ?",
+                (favoriteId, favoriteId.strip().lower()),
+            )
+            self._commit()
+            if cursor.rowcount == 0:
+                raise notFound("project_favorite", favoriteId)
+
     # ---------- 工作台对话消息 ----------
 
     @staticmethod

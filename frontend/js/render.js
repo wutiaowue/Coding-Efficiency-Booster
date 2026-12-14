@@ -101,6 +101,10 @@ const PIN_ICON =
 const MORE_ICON =
   '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg>';
 
+/** 收藏星标图标：未收藏为描边，收藏后由 CSS 填充当前色 */
+const STAR_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>';
+
 function renderSessionItem(session, currentSessionId) {
   const classes = [
     "session-item",
@@ -491,10 +495,47 @@ export function renderTasks(session, tasks, expandedTaskId, ui) {
 
 const PROJECT_HISTORY_COLLAPSE_LIMIT = 6;
 
-function renderProjectHistoryItem(item, activeId) {
+/** 收藏状态索引：slug（仓库全名小写）→ 收藏记录 ID，供列表与卡片判断星标状态 */
+function toFavoriteMap(value) {
+  if (value instanceof Map) return value;
+  if (value instanceof Set) return new Map([...value].map((slug) => [slug, ""]));
+  return new Map();
+}
+
+const FAVORITE_URL_PATTERN = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const FAVORITE_NAME_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/** 只把合法的 GitHub 仓库地址写进收藏载荷，其余按 owner/repo 重新拼装 */
+function favoriteRepoUrl(item) {
+  const url = String(item.repo_url || "").trim();
+  if (FAVORITE_URL_PATTERN.test(url)) return url;
+  const name = String(item.full_name || "").trim();
+  return FAVORITE_NAME_PATTERN.test(name) ? `https://github.com/${name}` : "";
+}
+
+/** 收藏星标按钮：项目卡片与历史总结列表共用 */
+function renderFavoriteButton(item, favorited, extraClass = "", favoriteId = "") {
+  const classes = ["favorite-toggle", favorited ? "on" : "", extraClass]
+    .filter(Boolean)
+    .join(" ");
+  const label = favorited ? "取消收藏" : "收藏项目";
+  return `<button class="${classes}" type="button" data-action="toggle-favorite"
+        data-name="${escapeHtml(item.full_name || "")}"
+        data-repo="${escapeHtml(favoriteRepoUrl(item))}"
+        data-tagline="${escapeHtml(item.tagline || item.intro || "")}"
+        data-language="${escapeHtml(item.language || "")}"
+        data-stars="${Number(item.stars) || 0}"
+        data-favorite-id="${escapeHtml(favoriteId || item.favorite_id || item.id || "")}"
+        aria-pressed="${favorited ? "true" : "false"}"
+        title="${label}" aria-label="${label}">${STAR_ICON}</button>`;
+}
+
+function renderProjectHistoryItem(item, activeId, favoriteSlugs) {
   const active = item.id === activeId;
   const pinned = Boolean(item.pinned);
   const displayName = item.display_name || item.full_name;
+  const slug = String(item.full_name || "").toLowerCase();
+  const favorited = favoriteSlugs.has(slug);
   const classes = [
     "project-history-item",
     active ? "active" : "",
@@ -522,6 +563,7 @@ function renderProjectHistoryItem(item, activeId) {
           ${degraded}
         </span>
       </button>
+      ${renderFavoriteButton(item, favorited, "favorite-toggle-inline", favoriteSlugs.get(slug) || "")}
       <button class="session-menu-trigger" type="button" data-action="toggle-session-menu" data-menu-kind="project-history" data-id="${escapeHtml(item.id)}" data-tip="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false">${MORE_ICON}</button>
     </div>`;
 }
@@ -544,7 +586,7 @@ export function filterProjectHistory(items = [], query = "") {
  * 超过 6 条时只展示最近 6 条，其余收进可展开区域，与工作台会话列表保持一致。
  * @param {Array} items 历史记录，字段见 GET /api/v1/repos/summaries
  * @param {string|null} activeId 当前在右侧展示的记录 ID
- * @param {{loading?: boolean, error?: string, expanded?: boolean, query?: string}} options 加载、异常、折叠与查找状态
+ * @param {{loading?: boolean, error?: string, expanded?: boolean, query?: string, favoriteSlugs?: Map<string, string>|Set<string>}} options 加载、异常、折叠、查找与收藏状态
  */
 export function renderProjectHistory(items = [], activeId = null, options = {}) {
   if (options.loading) {
@@ -559,17 +601,18 @@ export function renderProjectHistory(items = [], activeId = null, options = {}) 
     }
     return '<div class="project-history-state">暂无历史记录<br />生成一次项目总结后会自动记录在这里</div>';
   }
+  const favoriteSlugs = toFavoriteMap(options.favoriteSlugs);
   const collapsible = items.length > PROJECT_HISTORY_COLLAPSE_LIMIT;
   const head = collapsible ? items.slice(0, PROJECT_HISTORY_COLLAPSE_LIMIT) : items;
   const extra = collapsible ? items.slice(PROJECT_HISTORY_COLLAPSE_LIMIT) : [];
   const expanded = Boolean(options.expanded);
   const headHtml = head
-    .map((item) => renderProjectHistoryItem(item, activeId))
+    .map((item) => renderProjectHistoryItem(item, activeId, favoriteSlugs))
     .join("");
   const extraHtml = extra.length
     ? `<div class="history-extra ${expanded ? "open" : ""}" aria-hidden="${expanded ? "false" : "true"}">
         <div class="history-extra-inner" ${expanded ? "" : "inert"}>
-          ${extra.map((item) => renderProjectHistoryItem(item, activeId)).join("")}
+          ${extra.map((item) => renderProjectHistoryItem(item, activeId, favoriteSlugs)).join("")}
         </div>
       </div>
       <button class="history-more" type="button" data-action="toggle-project-history" aria-expanded="${expanded}">
@@ -592,7 +635,7 @@ function recommendHref(item) {
   return "";
 }
 
-function renderRecommendCard(item) {
+function renderRecommendCard(item, favoriteSlugs = new Map()) {
   const href = recommendHref(item);
   const tags = [item.language, ...(item.topics || [])]
     .filter(Boolean)
@@ -601,11 +644,12 @@ function renderRecommendCard(item) {
     .join("");
   const score = Math.max(0, Math.min(99, Number(item.match_score) || 0));
   const intro = String(item.intro || "").trim() || "开源项目推荐。";
+  const slug = String(item.full_name || "").toLowerCase();
   // 项目名称可点击：直接跳转 GitHub 原项目页（与原「打开项目」按钮目标一致）
   const nameHtml = href
     ? `<a class="recommend-name recommend-name-link" href="${escapeHtml(href)}" target="_blank" rel="noreferrer" data-action="open-recommend-link" title="打开 ${escapeHtml(item.full_name)} 的 GitHub 页面">${escapeHtml(item.full_name)}</a>`
     : `<span class="recommend-name">${escapeHtml(item.full_name)}</span>`;
-  // 整卡点击（名称以外区域）打开中文说明弹窗
+  // 整卡点击（名称与星标以外区域）打开中文说明弹窗
   return `
     <article class="recommend-card" role="button" tabindex="0"
       data-action="open-recommend-preview"
@@ -620,7 +664,10 @@ function renderRecommendCard(item) {
       <span class="recommend-desc">${escapeHtml(intro)}</span>
       <span class="recommend-tags">${tags || '<span class="recommend-tag">未标注技术栈</span>'}</span>
       <span class="recommend-reason">${escapeHtml(item.match_reason || "技术方向与历史项目相近")}</span>
-      <span class="recommend-foot"><span>★ ${formatCount(item.stars)}</span></span>
+      <span class="recommend-foot">
+        <span>★ ${formatCount(item.stars)}</span>
+        ${renderFavoriteButton(item, favoriteSlugs.has(slug), "favorite-toggle-card", favoriteSlugs.get(slug) || "")}
+      </span>
     </article>`;
 }
 
@@ -641,7 +688,7 @@ function renderRecommendSkeleton() {
 /**
  * 项目推荐列表：加载态 / 异常态 / 空态 / 卡片列表。
  * @param {Array} items 推荐项目，字段见 GET /api/v1/recommendations
- * @param {{loading?: boolean, error?: string, reason?: string}} options
+ * @param {{loading?: boolean, error?: string, reason?: string, favoriteSlugs?: Map<string, string>|Set<string>}} options
  */
 export function renderRecommendations(items = [], options = {}) {
   if (options.loading) return renderRecommendSkeleton();
@@ -664,9 +711,10 @@ export function renderRecommendations(items = [], options = {}) {
         <span>${text}</span>
       </div>`;
   }
+  const favoriteSlugs = toFavoriteMap(options.favoriteSlugs);
   return `<div class="recommend-list">${items
     .slice(0, RECOMMEND_LIMIT)
-    .map((item) => renderRecommendCard(item))
+    .map((item) => renderRecommendCard(item, favoriteSlugs))
     .join("")}</div>`;
 }
 
@@ -679,6 +727,96 @@ export function renderRecommendProfile(profile) {
   const tags = [...languages, ...(profile.topics || []).slice(0, 3), ...(profile.keywords || []).slice(0, 3)];
   if (!tags.length) return "";
   return `匹配依据：${tags.map((tag) => escapeHtml(String(tag))).join(" · ")}`;
+}
+
+/* ---------------- 我的收藏 ---------------- */
+
+const FAVORITE_COVER_PATTERN = /^https:\/\//i;
+
+/** 封面：优先展示封面图，加载失败或无地址时回退到首字母方块 */
+function renderFavoriteCover(item) {
+  const name = String(item.full_name || "");
+  const letter = (name.split("/")[0] || name || "?").slice(0, 1).toUpperCase();
+  const cover = String(item.cover_url || "").trim();
+  const img = FAVORITE_COVER_PATTERN.test(cover)
+    ? `<img class="favorite-cover-img" src="${escapeHtml(cover)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />`
+    : "";
+  return `<span class="favorite-cover" aria-hidden="true"><span class="favorite-cover-fallback">${escapeHtml(letter)}</span>${img}</span>`;
+}
+
+function renderFavoriteCard(item) {
+  const href = recommendHref(item);
+  const name = escapeHtml(item.full_name || "未知项目");
+  const nameHtml = href
+    ? `<a class="favorite-name" href="${escapeHtml(href)}" target="_blank" rel="noreferrer" title="打开 ${name} 的 GitHub 页面">${name}</a>`
+    : `<span class="favorite-name">${name}</span>`;
+  const tagline = String(item.tagline || item.intro || "").trim() || "暂无项目简介";
+  const meta = [
+    item.language ? `<span>${escapeHtml(item.language)}</span>` : "",
+    `<span>★ ${formatCount(item.stars)}</span>`,
+    item.created_at ? `<span>收藏于 ${formatTime(item.created_at, true)}</span>` : "",
+  ]
+    .filter(Boolean)
+    .join("");
+  return `
+    <article class="favorite-card" data-id="${escapeHtml(item.id || "")}">
+      ${renderFavoriteCover(item)}
+      <div class="favorite-body">
+        <div class="favorite-head">
+          ${nameHtml}
+          ${renderFavoriteButton(item, true, "favorite-toggle-card", item.id || "")}
+        </div>
+        <p class="favorite-tagline">${escapeHtml(tagline)}</p>
+        <div class="favorite-meta">${meta}</div>
+      </div>
+    </article>`;
+}
+
+/**
+ * 我的收藏列表：加载态 / 异常态 / 空态 / 收藏卡片网格。
+ * @param {Array} items 收藏项目，字段见 GET /api/v1/favorites
+ * @param {{loading?: boolean, error?: string}} options
+ */
+export function renderFavorites(items = [], options = {}) {
+  const list = Array.isArray(items) ? items : [];
+  if (options.loading && !list.length) {
+    const cards = Array.from(
+      { length: 4 },
+      () => `
+        <article class="favorite-card is-skeleton" aria-hidden="true">
+          <span class="favorite-cover"></span>
+          <span class="favorite-body">
+            <span class="repo-skeleton-line w70"></span>
+            <span class="repo-skeleton-line w95"></span>
+            <span class="repo-skeleton-line w70"></span>
+          </span>
+        </article>`,
+    ).join("");
+    return `<div class="favorites-grid" aria-busy="true">${cards}</div>`;
+  }
+  if (options.error && !list.length) {
+    return `
+      <div class="favorites-empty error">
+        <span class="favorites-empty-title">收藏加载失败</span>
+        <span>${escapeHtml(options.error)}</span>
+        <span class="favorites-empty-actions">
+          <button class="btn btn-small" type="button" data-action="refresh-favorites">重试</button>
+        </span>
+      </div>`;
+  }
+  if (!list.length) {
+    return `
+      <div class="favorites-empty">
+        <span class="favorites-empty-icon" aria-hidden="true">${STAR_ICON}</span>
+        <span class="favorites-empty-title">还没有收藏任何项目</span>
+        <span>在「项目展示」历史记录或「项目推荐」卡片上点击星标即可收藏；收藏项目会集中展示在这里，刷新页面或重启服务后依然保留。</span>
+        <span class="favorites-empty-actions">
+          <button class="btn btn-ghost btn-small" type="button" data-action="switch-view" data-view="projects">去项目展示</button>
+          <button class="btn btn-ghost btn-small" type="button" data-action="switch-view" data-view="recommendations">去项目推荐</button>
+        </span>
+      </div>`;
+  }
+  return `<div class="favorites-grid">${list.map((item) => renderFavoriteCard(item)).join("")}</div>`;
 }
 
 /* ---------------- 工作台对话流 ---------------- */

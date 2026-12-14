@@ -25,14 +25,15 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-32";
+} from "./render.js?v=20261213-33";
 
 const state = {
   sessions: [],
   currentSessionId: null,
   session: null,
   tasks: {},
-  expandedTaskId: null,
+  // 多个任务执行详情可同时展开：记录已展开的 task_id 集合
+  expandedTaskIds: new Set(),
   ui: { diffRounds: {}, verifyRounds: {} },
   view: "workbench",
   projects: {
@@ -422,8 +423,10 @@ const VIEW_HOSTS = {
 function currentOverviewRepo() {
   const draftRepo = normalizeRepoUrl(state.session?.draft?.repo_url || "");
   if (REPO_PATTERN.test(draftRepo)) return draftRepo;
-  const expanded = state.tasks[state.expandedTaskId];
-  if (expanded?.repo_url) return expanded.repo_url;
+  for (const taskId of state.expandedTaskIds) {
+    const expanded = state.tasks[taskId];
+    if (expanded?.repo_url) return expanded.repo_url;
+  }
   const latest = (state.session?.tasks || [])[0];
   return latest?.repo_url || "";
 }
@@ -1632,22 +1635,35 @@ async function generateProject(options = {}) {
   }
 }
 
-function renderTaskArea() {
+/** 当前聊天滚动容器：桌面端为 #mainContent，窄屏下 document 才是滚动主体 */
+function getChatScrollTarget() {
+  const scroller = document.getElementById("mainContent");
+  if (scroller && scroller.scrollHeight - scroller.clientHeight > 1) return scroller;
+  return document.scrollingElement || document.documentElement;
+}
+
+function isNearScrollBottom(target) {
+  if (!target) return true;
+  return target.scrollHeight - target.scrollTop - target.clientHeight < 80;
+}
+
+function renderTaskArea(options = {}) {
   const host = document.getElementById("tasksHost");
   if (!host) return;
+  const scrollTarget = getChatScrollTarget();
+  const wasNearBottom = isNearScrollBottom(scrollTarget);
   host.innerHTML = renderChatThread(state.chat.messages, state.tasks, state.ui, {
     pending: state.chat.sending,
     loading: state.chat.loading,
-    expandedTaskId: state.expandedTaskId,
+    expandedTaskIds: state.expandedTaskIds,
     error: state.chat.error,
   });
-  host.scrollTop = host.scrollHeight;
-  const scroller = document.getElementById("mainContent");
-  if (scroller) scroller.scrollTop = scroller.scrollHeight;
-  const scrollHost = document.querySelector(
-    `[data-log-scroll="${CSS.escape(state.expandedTaskId || "")}"]`,
-  );
-  if (scrollHost) scrollHost.scrollTop = scrollHost.scrollHeight;
+  // 只有位于底部（或显式要求）时才跟随新内容贴底；展开/收起详情等局部操作传 autoScroll:false，避免跳走
+  const autoScroll = options.autoScroll === undefined ? wasNearBottom : options.autoScroll;
+  if (autoScroll) scrollTarget.scrollTop = scrollTarget.scrollHeight;
+  host.querySelectorAll("[data-log-scroll]").forEach((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
 }
 
 /* ---------------- 工作台对话 ---------------- */
@@ -1722,7 +1738,7 @@ async function sendChatMessage() {
     if (counter) counter.textContent = "0 / 2000";
     await loadChatMessages(sessionId);
     if (data.task_id) {
-      state.expandedTaskId = data.task_id;
+      state.expandedTaskIds.add(data.task_id);
       await ensureTaskDetail(data.task_id, true).catch(() => {});
       const task = state.tasks[data.task_id];
       if (task && task.status === "running") streams.open(data.task_id);
@@ -1844,7 +1860,7 @@ async function selectSession(sessionId, options = {}) {
   if (!sessionId) return;
   if (state.currentSessionId === sessionId && state.session && !options.force) {
     if (options.taskId) {
-      state.expandedTaskId = options.taskId;
+      state.expandedTaskIds.add(options.taskId);
       await ensureTaskDetail(options.taskId, true).catch(() => {});
       scheduleRender();
     }
@@ -1854,7 +1870,7 @@ async function selectSession(sessionId, options = {}) {
     const payload = await api.getSession(sessionId);
     state.currentSessionId = sessionId;
     state.session = payload.data;
-    state.expandedTaskId = options.taskId || null;
+    state.expandedTaskIds = new Set(options.taskId ? [options.taskId] : []);
     state.chat.messages = [];
     state.chat.error = "";
     mergeTaskSummaries(payload.data.tasks);
@@ -1862,10 +1878,12 @@ async function selectSession(sessionId, options = {}) {
     await Promise.all(
       running.map((task) => ensureTaskDetail(task.id, true).catch(() => {})),
     );
-    if (!state.expandedTaskId) {
+    if (!state.expandedTaskIds.size) {
       const first = running[0] || (payload.data.tasks || [])[0];
-      state.expandedTaskId = first ? first.id : null;
-      if (state.expandedTaskId) await ensureTaskDetail(state.expandedTaskId, true).catch(() => {});
+      if (first) {
+        state.expandedTaskIds.add(first.id);
+        await ensureTaskDetail(first.id, true).catch(() => {});
+      }
     }
     running.forEach((task) => streams.open(task.id));
     await loadChatMessages(sessionId);
@@ -2082,7 +2100,7 @@ async function submitTask() {
       _full: false,
     });
     state.tasks[newTask.id] = newTask;
-    state.expandedTaskId = newTask.id;
+    state.expandedTaskIds.add(newTask.id);
     if (state.session) {
       state.session.draft = {
         repo_url: "",
@@ -2144,7 +2162,7 @@ async function rerunTask(taskId) {
       _full: false,
     });
     state.tasks[newTask.id] = newTask;
-    state.expandedTaskId = newTask.id;
+    state.expandedTaskIds.add(newTask.id);
     streams.open(newTask.id);
     scheduleRender();
     showToast("已生成新的重跑任务", "ok");
@@ -2189,7 +2207,7 @@ async function deleteSession(sessionId) {
     if (state.currentSessionId === sessionId) {
       state.currentSessionId = null;
       state.session = null;
-      state.expandedTaskId = null;
+      state.expandedTaskIds = new Set();
       if (state.sessions.length) {
         await selectSession(state.sessions[0].id);
       } else {
@@ -2402,16 +2420,16 @@ function bindEvents() {
       await sendChatMessage();
     } else if (action === "toggle-task") {
       const taskId = target.dataset.id;
-      if (state.expandedTaskId === taskId) {
-        state.expandedTaskId = null;
-        renderTaskArea();
+      if (state.expandedTaskIds.has(taskId)) {
+        state.expandedTaskIds.delete(taskId);
+        renderTaskArea({ autoScroll: false });
         return;
       }
-      state.expandedTaskId = taskId;
-      renderTaskArea();
+      state.expandedTaskIds.add(taskId);
+      renderTaskArea({ autoScroll: false });
       await ensureTaskDetail(taskId, true).catch(() => {});
       if (state.tasks[taskId]?.status === "running") streams.open(taskId);
-      renderTaskArea();
+      renderTaskArea({ autoScroll: false });
     } else if (action === "switch-view") {
       setView(target.dataset.view);
     } else if (action === "generate-project") {
@@ -2492,7 +2510,7 @@ function bindEvents() {
     } else if (action === "go-running") {
       await selectSession(target.dataset.session, { taskId: target.dataset.task });
       const taskId = target.dataset.task;
-      state.expandedTaskId = taskId;
+      state.expandedTaskIds.add(taskId);
       await ensureTaskDetail(taskId, true).catch(() => {});
       renderTaskArea();
     } else if (action === "close-settings") {

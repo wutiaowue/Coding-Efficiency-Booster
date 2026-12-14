@@ -126,6 +126,26 @@ test("任务气泡：执行中给出终止入口，展开按钮切换详情", ()
   assert.ok(expanded.includes("chat-task-detail"));
 });
 
+test("多个任务执行详情可以同时展开", () => {
+  const messages = [
+    assistantTaskMessage({ id: "msg_a1", task_id: "task_1" }),
+    assistantTaskMessage({ id: "msg_a2", task_id: "task_2" }),
+  ];
+  const tasks = { task_1: baseTask, task_2: { ...baseTask, id: "task_2" } };
+
+  const both = renderChatThread(messages, tasks, {}, {
+    expandedTaskIds: new Set(["task_1", "task_2"]),
+  });
+  assert.equal((both.match(/chat-task-detail/g) || []).length, 2);
+  assert.equal((both.match(/收起执行详情/g) || []).length, 2);
+
+  const one = renderChatThread(messages, tasks, {}, {
+    expandedTaskIds: new Set(["task_1"]),
+  });
+  assert.equal((one.match(/chat-task-detail/g) || []).length, 1);
+  assert.ok(one.includes("展开执行详情"));
+});
+
 test("只读审查任务显示对应类型标签", () => {
   const html = renderChatThread(
     [assistantTaskMessage({ task_type: "read_only" })],

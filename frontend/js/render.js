@@ -695,14 +695,13 @@ function renderChatText(text) {
   return escapeHtml(String(text || "")).replace(/\n/g, "<br />");
 }
 
-function renderChatTaskBubble(message, task, expandedTaskId, ui) {
+function renderChatTaskBubble(message, task, expanded, ui) {
   const taskId = String(message.task_id || "");
   const status = task?.status || message.status || "pending";
   const taskType = message.task_type || (task?.task_card?.read_only ? "read_only" : task ? "code_change" : null);
   const typeBadge = taskType
     ? `<span class="chat-task-type">${CHAT_TASK_TYPE_LABELS[taskType] || escapeHtml(taskType)}</span>`
     : "";
-  const expanded = Boolean(taskId) && taskId === expandedTaskId;
   const detail = expanded && task ? `<div class="chat-task-detail">${renderTaskBody(task, ui)}</div>` : "";
   const progress = task?.last_message
     ? `<div class="chat-task-progress">${escapeHtml(task.last_message)}</div>`
@@ -736,12 +735,19 @@ function renderChatTaskBubble(message, task, expandedTaskId, ui) {
  * @param {Array} messages 对话消息
  * @param {Object} tasks 任务快照（state.tasks）
  * @param {Object} ui 任务详情 UI 状态（diff/验证轮次）
- * @param {{pending?: boolean, loading?: boolean, error?: string}} options
+ * @param {{pending?: boolean, loading?: boolean, error?: string, expandedTaskIds?: Set<string>|string[], expandedTaskId?: string}} options
  */
 export function renderChatThread(messages = [], tasks = {}, ui = {}, options = {}) {
   if (options.loading && !messages.length) {
     return '<div class="chat-empty">正在加载对话记录…</div>';
   }
+  const expandedTaskIds = new Set(
+    options.expandedTaskIds
+      ? Array.from(options.expandedTaskIds)
+      : options.expandedTaskId
+        ? [options.expandedTaskId]
+        : [],
+  );
   const parts = [];
   if (!messages.length) {
     parts.push(
@@ -756,7 +762,9 @@ export function renderChatThread(messages = [], tasks = {}, ui = {}, options = {
         </div>`);
     } else if (message.kind === "assistant_task") {
       const task = message.task_id ? tasks[message.task_id] : null;
-      parts.push(renderChatTaskBubble(message, task, options.expandedTaskId || null, ui));
+      parts.push(
+        renderChatTaskBubble(message, task, expandedTaskIds.has(String(message.task_id || "")), ui),
+      );
     } else {
       parts.push(`
         <div class="chat-msg chat-msg-assistant">

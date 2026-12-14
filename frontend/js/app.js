@@ -1374,14 +1374,15 @@ function renderAiQuotes() {
       .join("")}`;
 }
 
-/** 在项目展示页或侧边栏拖拽选中文字后自动引用，并用 CSS Highlight 标记范围。 */
+/** 在项目展示页、工作台或侧边栏拖拽选中文字后自动引用，并用 CSS Highlight 标记范围。 */
 function handleAiSelection() {
   const ai = state.ai;
   if (!ai.open) return;
   const panel = document.getElementById("aiPanel");
   const view = document.getElementById("projectsView");
+  const workbench = document.getElementById("workbenchView");
   const sidebar = document.getElementById("appSidebar");
-  if (!view && !sidebar) return;
+  if (!view && !workbench && !sidebar) return;
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || !selection.rangeCount) return;
   const anchor = selection.anchorNode;
@@ -1389,8 +1390,9 @@ function handleAiSelection() {
   if (!anchor || !focus) return;
   if (panel?.contains(anchor) || panel?.contains(focus)) return;
   const inView = view?.contains(anchor) && view?.contains(focus);
+  const inWorkbench = workbench?.contains(anchor) && workbench?.contains(focus);
   const inSidebar = sidebar?.contains(anchor) && sidebar?.contains(focus);
-  if (!inView && !inSidebar) return;
+  if (!inView && !inWorkbench && !inSidebar) return;
   const text = selection.toString().trim();
   if (!text || text.length > 4000) return;
   if (ai.quotes.some((quote) => quote.text === text)) return;

@@ -153,6 +153,8 @@ button, summary, [role="button"] { -webkit-tap-highlight-color: transparent; }
 body.ai-panel-resizing .app-shell { transition: none; }
 /* 面板占用空间后主体变窄，项目展示改为纵向排布避免两栏被挤压 */
 .app-shell.ai-layout-open .projects-layout { grid-template-columns: 1fr; }
+.app-shell.ai-layout-open .workbench-chat { grid-template-columns: 1fr; }
+.app-shell.ai-layout-open .workbench-sessions { position: static; max-height: 280px; }
 
 @keyframes shell-settle {
   from { opacity: 0.35; transform: translateY(4px); }
@@ -456,6 +458,7 @@ body.sidebar-resizing * {
 }
 
 .sidebar-foot {
+  margin-top: auto;
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
@@ -2597,7 +2600,29 @@ pre.code.small { max-height: 230px; font-size: 11px; }
 }
 
 /* ============ 工作台对话流 ============ */
-.workbench-chat { display: flex; flex-direction: column; gap: 14px; }
+/* 工作台内部左侧为会话历史面板（新建会话 / 搜索 / 列表），右侧为对话流 */
+.workbench-chat {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.workbench-chat-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.workbench-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - 120px);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--sidebar);
+  min-width: 0;
+  overflow: hidden;
+}
+.workbench-sessions .session-list { flex: 1; min-height: 0; }
 /* 对话输入区吸附在滚动视口底部，长对话也能随时继续追问 */
 .chat-composer-host { position: sticky; bottom: 0; z-index: 5; background: var(--canvas); padding-top: 4px; }
 /* 输入框正上方的「回到会话底部」圆形箭头按钮 */
@@ -2724,4 +2749,11 @@ pre.code.small { max-height: 230px; font-size: 11px; }
 @media (max-width: 760px) {
   .chat-bubble { max-width: 92%; }
   .chat-hint { display: none; }
+}
+@media (max-width: 900px) {
+  .workbench-chat { grid-template-columns: 1fr; gap: 14px; }
+  .workbench-sessions { position: static; max-height: 320px; }
+}
+@media (max-width: 760px) {
+  .workbench-sessions { max-height: 260px; padding: 10px; }
 }

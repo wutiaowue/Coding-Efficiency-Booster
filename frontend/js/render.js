@@ -527,11 +527,24 @@ function renderProjectHistoryItem(item, activeId) {
 }
 
 /**
+ * 历史总结记录关键词过滤：匹配显示名称、仓库全名、仓库地址、简介与语言。
+ */
+export function filterProjectHistory(items = [], query = "") {
+  const needle = String(query || "").trim().toLowerCase();
+  if (!needle) return items;
+  return items.filter((item) =>
+    [item.display_name, item.full_name, item.repo_url, item.tagline, item.language].some(
+      (value) => String(value || "").toLowerCase().includes(needle),
+    ),
+  );
+}
+
+/**
  * 历史总结记录列表（项目展示页左侧）。
  * 超过 6 条时只展示最近 6 条，其余收进可展开区域，与工作台会话列表保持一致。
  * @param {Array} items 历史记录，字段见 GET /api/v1/repos/summaries
  * @param {string|null} activeId 当前在右侧展示的记录 ID
- * @param {{loading?: boolean, error?: string, expanded?: boolean}} options 加载、异常与折叠状态
+ * @param {{loading?: boolean, error?: string, expanded?: boolean, query?: string}} options 加载、异常、折叠与查找状态
  */
 export function renderProjectHistory(items = [], activeId = null, options = {}) {
   if (options.loading) {
@@ -541,6 +554,9 @@ export function renderProjectHistory(items = [], activeId = null, options = {}) 
     return `<div class="project-history-state error">${escapeHtml(options.error)}</div>`;
   }
   if (!items.length) {
+    if (String(options.query || "").trim()) {
+      return '<div class="project-history-state">没有匹配的历史总结记录</div>';
+    }
     return '<div class="project-history-state">暂无历史记录<br />生成一次项目总结后会自动记录在这里</div>';
   }
   const collapsible = items.length > PROJECT_HISTORY_COLLAPSE_LIMIT;

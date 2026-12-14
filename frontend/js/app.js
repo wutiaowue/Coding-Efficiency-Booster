@@ -13,6 +13,7 @@ import {
 } from "./utils/layout.js?v=20261213-21";
 import {
   escapeHtml,
+  filterProjectHistory,
   formatTime,
   normalizeTask,
   renderBanner,
@@ -25,7 +26,7 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-36";
+} from "./render.js?v=20261213-37";
 
 const state = {
   sessions: [],
@@ -42,6 +43,7 @@ const state = {
     history: [],
     historyLoading: false,
     historyError: "",
+    historyQuery: "",
     activeId: null,
     // 历史总结记录超过 6 条时的展开状态；生成新总结后自动回到折叠态
     historyExpanded: false,
@@ -448,16 +450,19 @@ function renderProjectHistoryArea() {
   const host = document.getElementById("projectHistoryList");
   if (!host) return;
   const projects = state.projects;
-  host.innerHTML = renderProjectHistory(projects.history, projects.activeId, {
+  const query = String(projects.historyQuery || "").trim();
+  const visibleHistory = filterProjectHistory(projects.history, query);
+  host.innerHTML = renderProjectHistory(visibleHistory, projects.activeId, {
     loading: projects.historyLoading && !projects.history.length,
     error: projects.historyError,
     expanded: projects.historyExpanded,
+    query,
   });
   const count = document.getElementById("projectHistoryCount");
   if (count) {
-    count.textContent = projects.history.length
-      ? `${projects.history.length} 条 · 点击回看`
-      : "尚未生成";
+    if (!projects.history.length) count.textContent = "尚未生成";
+    else if (query) count.textContent = `匹配 ${visibleHistory.length} / ${projects.history.length} 条`;
+    else count.textContent = `${projects.history.length} 条 · 点击回看`;
   }
   revealActiveProjectHistory();
 }
@@ -494,7 +499,12 @@ async function loadProjectHistory(options = {}) {
   state.projects.historyLoading = true;
   state.projects.historyError = "";
   // 生成新总结后回到折叠态，保证刚写入的记录出现在可见区域
-  if (options.selectFullName) state.projects.historyExpanded = false;
+  if (options.selectFullName) {
+    state.projects.historyExpanded = false;
+    state.projects.historyQuery = "";
+    const searchInput = document.getElementById("projectHistorySearch");
+    if (searchInput) searchInput.value = "";
+  }
   renderProjectHistoryArea();
   try {
     const payload = await api.listProjectSummaries(30);
@@ -2737,6 +2747,10 @@ function bindEvents() {
       state.searchQuery = event.target.value;
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => loadSessions(state.searchQuery), 300);
+    } else if (event.target.id === "projectHistorySearch") {
+      state.projects.historyQuery = event.target.value;
+      state.projects.historyExpanded = false;
+      renderProjectHistoryArea();
     } else if (event.target.id === "chatInput") {
       const counter = document.getElementById("chatCharCount");
       if (counter) counter.textContent = `${event.target.value.length} / 2000`;

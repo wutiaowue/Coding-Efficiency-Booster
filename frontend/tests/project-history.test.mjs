@@ -5,8 +5,12 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
-import { renderProjectHistory } from "../js/render.js";
+import { filterProjectHistory, renderProjectHistory } from "../js/render.js";
+
+const indexHtml = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const appSource = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
 
 function makeItems(count) {
   return Array.from({ length: count }, (_, index) => ({
@@ -118,4 +122,27 @@ test("仓库名与失败标记正确转义", () => {
   assert.ok(!html.includes("<img src=x"));
   assert.ok(html.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
   assert.ok(html.includes("总结不可用"));
+});
+
+test("历史总结记录支持按显示名、仓库、简介与语言关键词过滤", () => {
+  const items = makeItems(3);
+  items[0].display_name = "我的自定义名称";
+  assert.deepEqual(filterProjectHistory(items, "自定义"), [items[0]]);
+  assert.equal(filterProjectHistory(items, "owner2").length, 1);
+  assert.equal(filterProjectHistory(items, "第 3 个总结").length, 1);
+  assert.equal(filterProjectHistory(items, "python").length, 3);
+  assert.equal(filterProjectHistory(items, "  ").length, 3);
+  assert.equal(filterProjectHistory(items, "不存在").length, 0);
+});
+
+test("查找无匹配时显示无结果空态", () => {
+  const html = renderProjectHistory([], null, { query: "不存在" });
+  assert.ok(html.includes("没有匹配的历史总结记录"));
+  assert.ok(!html.includes("暂无历史记录"));
+});
+
+test("项目展示历史总结记录提供搜索入口并监听输入", () => {
+  assert.ok(indexHtml.includes('id="projectHistorySearch"'));
+  assert.ok(appSource.includes('event.target.id === "projectHistorySearch"'));
+  assert.ok(appSource.includes("filterProjectHistory(projects.history, query)"));
 });

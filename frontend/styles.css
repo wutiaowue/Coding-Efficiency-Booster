@@ -1324,6 +1324,7 @@ body.sidebar-resizing * {
   font-size: 10px;
   color: var(--faint);
 }
+.projects-history-search { padding: 10px 14px 0; }
 .projects-history-list {
   display: flex;
   flex-direction: column;

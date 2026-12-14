@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <title>编码提效助手</title>
-  <link rel="stylesheet" href="./styles.css?v=20261213-39" />
+  <link rel="stylesheet" href="./styles.css?v=20261213-40" />
 </head>
 <body>
   <div class="app-shell">
@@ -100,6 +100,11 @@
                       <div class="projects-history-sub" id="projectHistoryCount">尚未生成</div>
                     </div>
                     <button class="btn btn-ghost btn-small" id="projectHistoryReload" type="button">刷新</button>
+                  </div>
+                  <div class="projects-history-search">
+                    <div class="search-box">
+                      <input id="projectHistorySearch" type="search" placeholder="搜索历史总结记录名称或仓库" autocomplete="off" aria-label="搜索历史总结记录" />
+                    </div>
                   </div>
                   <div class="projects-history-list" id="projectHistoryList"></div>
                 </aside>
@@ -313,6 +318,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261213-41"></script>
+  <script type="module" src="./js/app.js?v=20261213-42"></script>
 </body>
 </html>

@@ -1,0 +1,26 @@
+/**
+ * 工作台会话历史点击后的滚动定位单元测试。
+ * 运行：node --test frontend/tests/session-scroll.test.mjs
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const appSource = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
+
+test("点击会话历史切换会话后，调用平滑滚动定位到对话底部", () => {
+  const start = appSource.indexOf("async function selectSession");
+  const end = appSource.indexOf("function refreshTaskDetail");
+  assert.ok(start >= 0 && end > start);
+  const selectSessionSource = appSource.slice(start, end);
+  assert.ok(selectSessionSource.includes("scrollChatToBottom({ smooth: true })"));
+});
+
+test("scrollChatToBottom 平滑滚动到对话容器最底部", () => {
+  const start = appSource.indexOf("function scrollChatToBottom");
+  const end = appSource.indexOf("function renderTaskArea");
+  const source = appSource.slice(start, end);
+  assert.ok(source.includes("target.scrollTo({ top: target.scrollHeight"));
+  assert.ok(source.includes("smooth"));
+});

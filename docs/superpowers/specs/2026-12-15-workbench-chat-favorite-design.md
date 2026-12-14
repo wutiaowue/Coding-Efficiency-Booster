@@ -145,7 +145,7 @@ LLM 分类失败处理：
 
 ### 8.2 API 测试
 
-- 通过 `POST /sessions/{id}/messages` 触发收藏意图，返回 200/201 语义由消息接口统一为 200，`intent` 为 `favorite_add`。
+- 通过 `POST /sessions/{id}/messages` 触发收藏意图，接口返回 200，`intent` 为 `favorite_add`。
 - 再通过同一接口触发取消收藏，验证收藏列表为空。
 
 ### 8.3 前端测试

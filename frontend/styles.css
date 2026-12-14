@@ -256,15 +256,15 @@ body.sidebar-resizing * {
   color: var(--faint);
 }
 
-.new-session {
+.btn.new-session {
   width: 100%;
   justify-content: center;
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
   background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
+  color: var(--accent-strong);
+  font-weight: 650;
 }
-.new-session:hover {
+.btn.new-session:hover {
   background: var(--accent);
   color: var(--on-accent);
   border-color: var(--accent);
@@ -276,13 +276,13 @@ body.sidebar-resizing * {
   padding: 0 11px;
   border-radius: var(--radius-xs);
   border: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--surface-2);
   color: var(--ink);
   outline: none;
   font-size: 12px;
   transition: border-color var(--transition), box-shadow var(--transition);
 }
-.search-box input::placeholder { color: var(--faint); }
+.search-box input::placeholder { color: var(--muted); }
 .search-box input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -314,7 +314,7 @@ body.sidebar-resizing * {
   border-left-color: var(--line-strong);
 }
 .session-item.active {
-  background: var(--surface);
+  background: var(--accent-soft);
   border-left-color: var(--accent);
 }
 .session-item.pinned {
@@ -341,7 +341,7 @@ body.sidebar-resizing * {
   gap: 8px;
   align-items: center;
   font-size: 10.5px;
-  color: var(--faint);
+  color: var(--muted);
 }
 
 /* 置顶标记：会话与历史总结记录共用 */
@@ -2618,11 +2618,16 @@ pre.code.small { max-height: 230px; font-size: 11px; }
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--sidebar);
+  background: var(--surface);
   min-width: 0;
   overflow: hidden;
 }
 .workbench-sessions .session-list { flex: 1; min-height: 0; }
+/* 浅色主题下小字号状态色在浅色底上对比度不足，按主题语义色加深以通过 WCAG AA */
+.workbench-sessions .status.done { color: color-mix(in srgb, var(--green) 75%, var(--ink)); }
+.workbench-sessions .session-delete,
+.workbench-sessions .session-pin,
+.workbench-sessions .session-more { color: var(--muted); }
 /* 对话输入区吸附在滚动视口底部，长对话也能随时继续追问 */
 .chat-composer-host { position: sticky; bottom: 0; z-index: 5; background: var(--canvas); padding-top: 4px; }
 /* 输入框正上方的「回到会话底部」圆形箭头按钮 */

@@ -593,6 +593,38 @@ def test_session_pin_api(client, keyFactory):
     assert invalid.json()["code"] == "VALIDATION_ERROR"
 
 
+def test_session_rename_api(client, keyFactory):
+    sessionId = client.post(
+        "/api/v1/sessions", json={}, headers={"Idempotency-Key": keyFactory()}
+    ).json()["data"]["id"]
+
+    renamed = client.patch(
+        f"/api/v1/sessions/{sessionId}/title",
+        json={"title": "  重命名后的会话  "},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["data"]["id"] == sessionId
+    assert renamed.json()["data"]["title"] == "重命名后的会话"
+    assert client.get(f"/api/v1/sessions/{sessionId}").json()["data"]["title"] == "重命名后的会话"
+
+    empty = client.patch(
+        f"/api/v1/sessions/{sessionId}/title",
+        json={"title": "   "},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert empty.status_code == 422
+    assert empty.json()["code"] == "VALIDATION_ERROR"
+
+    missing = client.patch(
+        "/api/v1/sessions/sess_missing/title",
+        json={"title": "新标题"},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "NOT_FOUND"
+
+
 def test_project_summary_pin_and_delete_api(client, keyFactory):
     runtime = client.app.state.runtime
     record = runtime.store.saveProjectSummary(dict(AI_OVERVIEW))

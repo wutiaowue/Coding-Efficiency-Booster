@@ -1,4 +1,4 @@
-﻿import { api, ApiError, streamAiChat } from "./api.js?v=20261213-31";
+﻿import { api, ApiError, streamAiChat } from "./api.js?v=20261213-32";
 import { initTheme } from "./theme.js?v=20261213-21";
 import { TaskStreamManager } from "./stream.js?v=20261213-21";
 import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-21";
@@ -25,7 +25,7 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-34";
+} from "./render.js?v=20261213-35";
 
 const state = {
   sessions: [],
@@ -115,6 +115,8 @@ let chatRequestSeq = 0;
 let aiRenderTimer = null;
 let aiHistorySearchTimer = null;
 let sessionPress = null;
+let sessionMenuId = null;
+let renameSessionId = null;
 let projectCard = null;
 let recommendPreviewCard = null;
 const refreshTimers = new Map();
@@ -2279,6 +2281,110 @@ async function toggleSessionPin(sessionId) {
   }
 }
 
+/* ---------------- 会话操作菜单与重命名 ---------------- */
+
+function closeSessionMenu() {
+  const menu = document.getElementById("sessionMenu");
+  if (menu) menu.classList.add("hidden");
+  document
+    .querySelectorAll('[data-action="toggle-session-menu"][aria-expanded="true"]')
+    .forEach((button) => button.setAttribute("aria-expanded", "false"));
+  sessionMenuId = null;
+}
+
+function openSessionMenu(button) {
+  const menu = document.getElementById("sessionMenu");
+  if (!menu) return;
+  const sessionId = button.dataset.id;
+  sessionMenuId = sessionId;
+  menu.dataset.id = sessionId;
+  const session = state.sessions.find((item) => item.id === sessionId);
+  const pinItem = menu.querySelector('[data-action="session-menu-pin"]');
+  if (pinItem) pinItem.setAttribute("aria-pressed", String(Boolean(session?.pinned)));
+  menu.classList.remove("hidden");
+  const rect = button.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  const gap = 6;
+  let top = rect.bottom + gap;
+  if (top + menuRect.height > window.innerHeight - 8) {
+    top = Math.max(8, rect.top - menuRect.height - gap);
+  }
+  const left = Math.min(
+    Math.max(8, rect.right - menuRect.width),
+    window.innerWidth - menuRect.width - 8,
+  );
+  menu.style.top = `${Math.round(top)}px`;
+  menu.style.left = `${Math.round(left)}px`;
+  button.setAttribute("aria-expanded", "true");
+}
+
+function toggleSessionMenu(button) {
+  const menu = document.getElementById("sessionMenu");
+  if (sessionMenuId === button.dataset.id && menu && !menu.classList.contains("hidden")) {
+    closeSessionMenu();
+    return;
+  }
+  closeSessionMenu();
+  openSessionMenu(button);
+}
+
+function openRenameSession(sessionId) {
+  const session =
+    state.sessions.find((item) => item.id === sessionId) ||
+    (state.session && state.session.id === sessionId ? state.session : null);
+  if (!session) return;
+  renameSessionId = sessionId;
+  const modal = document.getElementById("renameSessionModal");
+  const input = document.getElementById("renameSessionInput");
+  const errorBox = document.getElementById("renameSessionError");
+  if (!modal || !input) return;
+  input.value = session.title || "";
+  errorBox.textContent = "";
+  errorBox.classList.add("hidden");
+  modal.classList.remove("hidden");
+  input.focus();
+  input.select();
+}
+
+function closeRenameSessionModal() {
+  document.getElementById("renameSessionModal")?.classList.add("hidden");
+  renameSessionId = null;
+}
+
+async function submitRenameSession(event) {
+  event.preventDefault();
+  const sessionId = renameSessionId;
+  if (!sessionId) return;
+  const input = document.getElementById("renameSessionInput");
+  const errorBox = document.getElementById("renameSessionError");
+  const title = (input?.value || "").trim();
+  if (!title) {
+    errorBox.textContent = "会话标题不能为空";
+    errorBox.classList.remove("hidden");
+    input?.focus();
+    return;
+  }
+  if (title.length > 100) {
+    errorBox.textContent = "会话标题不能超过 100 字";
+    errorBox.classList.remove("hidden");
+    input?.focus();
+    return;
+  }
+  try {
+    const payload = await api.renameSession(sessionId, title);
+    const updated = payload.data;
+    const session = state.sessions.find((item) => item.id === sessionId);
+    if (session) session.title = updated.title;
+    if (state.session && state.session.id === sessionId) state.session.title = updated.title;
+    closeRenameSessionModal();
+    renderSidebar();
+    showToast("会话已重命名", "ok");
+  } catch (error) {
+    errorBox.textContent = error.message || "重命名失败";
+    errorBox.classList.remove("hidden");
+  }
+}
+
 async function openSettings() {
   try {
     const payload = await api.getSettings();
@@ -2412,6 +2518,11 @@ function bindEvents() {
   document.getElementById("settingsForm").addEventListener("submit", saveSettings);
   document.getElementById("confirmCancel").addEventListener("click", () => closeConfirm(false));
   document.getElementById("confirmOk").addEventListener("click", () => closeConfirm(true));
+  document.getElementById("renameSessionForm")?.addEventListener("submit", submitRenameSession);
+  const renameModal = document.getElementById("renameSessionModal");
+  renameModal?.addEventListener("click", (event) => {
+    if (event.target === renameModal) closeRenameSessionModal();
+  });
 
   document.addEventListener("click", async (event) => {
     const target = event.target.closest("[data-action]");
@@ -2433,6 +2544,26 @@ function bindEvents() {
       sessionPress = null;
       if (moved || selectingInside) return;
       await selectSession(target.dataset.id);
+    } else if (action === "toggle-session-menu") {
+      event.stopPropagation();
+      toggleSessionMenu(target);
+    } else if (action === "session-menu-pin") {
+      event.stopPropagation();
+      const menuSessionId = sessionMenuId;
+      closeSessionMenu();
+      if (menuSessionId) await toggleSessionPin(menuSessionId);
+    } else if (action === "session-menu-rename") {
+      event.stopPropagation();
+      const menuSessionId = sessionMenuId;
+      closeSessionMenu();
+      if (menuSessionId) openRenameSession(menuSessionId);
+    } else if (action === "session-menu-delete") {
+      event.stopPropagation();
+      const menuSessionId = sessionMenuId;
+      closeSessionMenu();
+      if (menuSessionId) await deleteSession(menuSessionId);
+    } else if (action === "close-rename-session") {
+      closeRenameSessionModal();
     } else if (action === "delete-session") {
       event.stopPropagation();
       await deleteSession(target.dataset.id);
@@ -2571,6 +2702,15 @@ function bindEvents() {
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
+      if (sessionMenuId) {
+        closeSessionMenu();
+        return;
+      }
+      const renameSessionModal = document.getElementById("renameSessionModal");
+      if (renameSessionModal && !renameSessionModal.classList.contains("hidden")) {
+        closeRenameSessionModal();
+        return;
+      }
       const historyModal = document.getElementById("aiHistoryModal");
       if (historyModal && !historyModal.classList.contains("hidden")) {
         closeAiHistory();
@@ -2646,6 +2786,17 @@ function bindEvents() {
   recommendModal?.addEventListener("click", (event) => {
     if (event.target === recommendModal) closeRecommendPreview();
   });
+
+  // 点击会话操作菜单外部任意区域时关闭菜单
+  document.addEventListener("click", (event) => {
+    if (!sessionMenuId) return;
+    if (event.target.closest?.("#sessionMenu")) return;
+    if (event.target.closest?.('[data-action="toggle-session-menu"]')) return;
+    closeSessionMenu();
+  });
+  // 页面滚动或尺寸变化时关闭菜单，避免菜单与触发按钮脱节
+  window.addEventListener("scroll", () => { if (sessionMenuId) closeSessionMenu(); }, true);
+  window.addEventListener("resize", () => { if (sessionMenuId) closeSessionMenu(); });
 
   // 记录会话条目的按下位置，用于区分点击切换与拖拽划词
   document.addEventListener("mousedown", (event) => {

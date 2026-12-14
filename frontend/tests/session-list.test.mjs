@@ -97,14 +97,19 @@ test("当前会话仍标记为 active", () => {
   assert.ok(html.includes('class="session-item active" data-action="select-session" data-id="sess_3"'));
 });
 
-test("每个会话都有置顶入口，置顶态有明确标记", () => {
+test("每个会话只保留一个「更多」三点入口，置顶态有明确标记", () => {
   const sessions = makeSessions(2);
   sessions[0].pinned = true;
   const html = renderSessionList(sessions, "sess_1");
-  assert.equal((html.match(/data-action="toggle-session-pin"/g) || []).length, 2);
+  assert.equal((html.match(/data-action="toggle-session-menu"/g) || []).length, 2);
+  assert.equal((html.match(/class="session-menu-trigger"/g) || []).length, 2);
+  assert.ok(html.includes('data-tip="更多"'));
+  assert.ok(html.includes('aria-label="更多"'));
+  assert.ok(html.includes('aria-haspopup="menu"'));
+  assert.ok(html.includes('aria-expanded="false"'));
   assert.ok(html.includes('class="session-item active pinned"'));
-  assert.ok(html.includes("取消置顶"));
-  assert.ok(html.includes("置顶会话"));
   assert.ok(html.includes('<span class="pin-flag">置顶</span>'));
-  assert.equal((html.match(/class="session-pin on"/g) || []).length, 1);
+  assert.ok(!html.includes('data-action="toggle-session-pin"'));
+  assert.ok(!html.includes('data-action="delete-session"'));
+  assert.ok(!html.includes('session-pin on'));
 });

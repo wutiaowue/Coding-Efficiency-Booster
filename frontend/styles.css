@@ -332,8 +332,8 @@ body.sidebar-resizing * {
   /* 允许完整换行展示并支持划词，避免截断内容无法选中 */
   white-space: normal;
   overflow-wrap: anywhere;
-  /* 右侧预留置顶与删除两个图标的位置 */
-  padding-right: 52px;
+  /* 右侧预留「更多」三点按钮的位置 */
+  padding-right: 30px;
 }
 .session-item .meta {
   margin-top: 3px;
@@ -413,6 +413,76 @@ body.sidebar-resizing * {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
 }
+
+/* 会话条目「更多」三点按钮（替代原置顶/删除两个悬浮按钮） */
+.session-menu-trigger {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--transition), color var(--transition), background var(--transition), border-color var(--transition);
+}
+.session-menu-trigger svg { fill: currentColor; }
+.session-item:hover .session-menu-trigger,
+.session-item:focus-within .session-menu-trigger,
+.session-menu-trigger:focus { opacity: 1; }
+@media (hover: none) {
+  .session-menu-trigger { opacity: 1; }
+}
+.session-menu-trigger:hover,
+.session-menu-trigger:focus-visible,
+.session-menu-trigger[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* 会话操作菜单：与系统弹层同款的表面色、描边与阴影 */
+.session-menu {
+  position: fixed;
+  z-index: 70;
+  min-width: 146px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+.session-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+.session-menu-item svg { flex: 0 0 auto; }
+.session-menu-item:hover,
+.session-menu-item:focus-visible { background: var(--surface-2); color: var(--ink); }
+.session-menu-item[aria-pressed="true"] { color: var(--accent); }
+.session-menu-item.danger { color: var(--red); }
+.session-menu-item.danger:hover,
+.session-menu-item.danger:focus-visible { background: var(--red-soft); color: var(--red); }
+.session-menu-divider { height: 1px; margin: 5px 4px; background: var(--line-soft); }
 
 /* 超出 6 条的历史记录收进可展开区域，用 grid-template-rows 实现平滑高度过渡
    会话列表（session-*）与历史总结记录（history-*）共用同一套折叠样式 */
@@ -1518,6 +1588,32 @@ body.ai-panel-resizing * {
 }
 .ai-head-btn[data-tip]:hover::after,
 .ai-head-btn[data-tip]:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+/* 会话条目「更多」按钮的悬浮提示：复用图标按钮的 tooltip 规格 */
+.session-menu-trigger[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translate(-50%, -2px);
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 12;
+  transition: opacity var(--transition), transform var(--transition);
+}
+.session-menu-trigger[data-tip]:hover::after,
+.session-menu-trigger[data-tip]:focus-visible::after {
   opacity: 1;
   transform: translate(-50%, 0);
 }

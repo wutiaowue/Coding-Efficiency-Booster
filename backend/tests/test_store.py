@@ -387,6 +387,28 @@ async def test_session_pin_ordering_and_persistence(tmp_path):
     assert excInfo.value.code == "NOT_FOUND"
 
 
+async def test_session_title_rename_and_persistence(tmp_path):
+    store = makeStore(tmp_path)
+    first = await store.createSession()
+    await store.addTask(first.id, makeTaskAt(first.id, "会话一", "2026-12-14T00:00:01Z"))
+    second = await store.createSession()
+    await store.addTask(second.id, makeTaskAt(second.id, "会话二", "2026-12-14T00:00:02Z"))
+    before = {item["id"]: item["updated_at"] for item in store.listSessions(None, 10, None)[0]}
+
+    store.setSessionTitle(first.id, "重命名后的标题")
+    assert store.getSessionDetail(first.id)["title"] == "重命名后的标题"
+    # 重命名不修改 updated_at，因此列表排序保持不变
+    items, _ = store.listSessions(None, 10, None)
+    assert [item["id"] for item in items] == [second.id, first.id]
+    assert {item["id"]: item["updated_at"] for item in items} == before
+
+    reopened = makeStore(tmp_path)
+    assert reopened.getSessionDetail(first.id)["title"] == "重命名后的标题"
+    with pytest.raises(ApiError) as excInfo:
+        reopened.setSessionTitle("sess_missing", "标题")
+    assert excInfo.value.code == "NOT_FOUND"
+
+
 def test_project_summary_pin_and_delete(tmp_path, monkeypatch):
     store = makeStore(tmp_path)
     stamps = iter(

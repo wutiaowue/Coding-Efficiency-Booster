@@ -72,6 +72,10 @@ export const api = {
     request("PATCH", `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
       body: { pinned },
     }),
+  renameSession: (sessionId, title) =>
+    request("PATCH", `/api/v1/sessions/${encodeURIComponent(sessionId)}/title`, {
+      body: { title },
+    }),
   deleteSession: (sessionId, cancelRunning) =>
     request(
       "DELETE",

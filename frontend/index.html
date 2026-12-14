@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <title>编码提效助手</title>
-  <link rel="stylesheet" href="./styles.css?v=20261213-37" />
+  <link rel="stylesheet" href="./styles.css?v=20261213-38" />
 </head>
 <body>
   <div class="app-shell">
@@ -179,6 +179,42 @@
     </div>
   </div>
 
+  <div class="modal hidden" id="renameSessionModal" role="dialog" aria-modal="true" aria-labelledby="renameSessionTitle">
+    <div class="modal-card modal-small">
+      <h2 id="renameSessionTitle">重命名会话</h2>
+      <p class="modal-tip">修改会话标题，不影响会话内任务与历史。</p>
+      <form id="renameSessionForm">
+        <div class="field">
+          <label for="renameSessionInput">会话标题</label>
+          <input id="renameSessionInput" type="text" maxlength="100" autocomplete="off" />
+        </div>
+        <div class="form-error hidden" id="renameSessionError"></div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" type="button" data-action="close-rename-session">取消</button>
+          <button class="btn btn-primary" type="submit">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="session-menu hidden" id="sessionMenu" role="menu" aria-label="会话操作">
+    <button class="session-menu-item" type="button" role="menuitem" data-action="session-menu-pin">
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false"><path d="M8 1.4a2.6 2.6 0 0 1 2.6 2.6v3.1l1.9 2.2v1.1H9.1l-.3 4.6H7.2l-.3-4.6H3.5V9.3l1.9-2.2V4A2.6 2.6 0 0 1 8 1.4z" fill="currentColor"/></svg>
+      <span>置顶</span>
+    </button>
+    <button class="session-menu-item" type="button" role="menuitem" data-action="session-menu-rename">
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l.8-4.1L15.4 5.3a1.6 1.6 0 0 1 2.3 0l1 1a1.6 1.6 0 0 1 0 2.3L8.1 19.2 4 20z"/><path d="M13.8 6.9l3.3 3.3"/></svg>
+      <span>重命名</span>
+    </button>
+    <div class="session-menu-divider" role="separator"></div>
+    <button class="session-menu-item danger" type="button" role="menuitem" data-action="session-menu-delete">
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M9 6V4h6v2M6.5 6l.8 14h9.4l.8-14"/><path d="M10 10.5v6M14 10.5v6"/></svg>
+      <span>删除</span>
+    </button>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
   <div class="modal hidden" id="recommendModal" role="dialog" aria-modal="true" aria-labelledby="recommendModalTitle">
     <div class="modal-card recommend-modal">
       <div class="modal-head">
@@ -191,8 +227,6 @@
       <div id="recommendPreviewHost"></div>
     </div>
   </div>
-
-  <div class="toast hidden" id="toast"></div>
 
   <aside class="ai-panel" id="aiPanel" aria-label="AI 对话面板" aria-hidden="true">
     <div class="ai-resizer" id="aiResizer" role="separator" aria-orientation="vertical"
@@ -279,6 +313,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261213-39"></script>
+  <script type="module" src="./js/app.js?v=20261213-40"></script>
 </body>
 </html>

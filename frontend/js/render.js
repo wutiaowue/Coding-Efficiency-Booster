@@ -97,6 +97,10 @@ const SESSION_COLLAPSE_LIMIT = 6;
 const PIN_ICON =
   '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M8 1.4a2.6 2.6 0 0 1 2.6 2.6v3.1l1.9 2.2v1.1H9.1l-.3 4.6H7.2l-.3-4.6H3.5V9.3l1.9-2.2V4A2.6 2.6 0 0 1 8 1.4z" fill="currentColor"/></svg>';
 
+/** 会话条目「更多」三点按钮图标：水平排列 */
+const MORE_ICON =
+  '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg>';
+
 function renderSessionItem(session, currentSessionId) {
   const classes = [
     "session-item",
@@ -106,7 +110,6 @@ function renderSessionItem(session, currentSessionId) {
     .filter(Boolean)
     .join(" ");
   const pinned = Boolean(session.pinned);
-  const pinTitle = pinned ? "取消置顶" : "置顶会话";
   const status = session.last_task_status
     ? `<span class="status ${session.last_task_status}" style="padding:1px 7px;font-size:10px;">${statusLabel(session.last_task_status)}</span>`
     : '<span class="meta">空白会话</span>';
@@ -114,8 +117,7 @@ function renderSessionItem(session, currentSessionId) {
     <div class="${classes}" data-action="select-session" data-id="${escapeHtml(session.id)}" tabindex="0">
       <div class="title" title="${escapeHtml(session.title)}">${escapeHtml(session.title)}</div>
       <div class="meta">${pinned ? '<span class="pin-flag">置顶</span>' : ""}<span>${session.task_count} 个任务</span>${status}</div>
-      <button class="session-pin ${pinned ? "on" : ""}" type="button" data-action="toggle-session-pin" data-id="${escapeHtml(session.id)}" title="${pinTitle}" aria-label="${pinTitle}" aria-pressed="${pinned ? "true" : "false"}">${PIN_ICON}</button>
-      <button class="session-delete" type="button" data-action="delete-session" data-id="${escapeHtml(session.id)}" title="删除会话" aria-label="删除会话">×</button>
+      <button class="session-menu-trigger" type="button" data-action="toggle-session-menu" data-id="${escapeHtml(session.id)}" data-tip="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false">${MORE_ICON}</button>
     </div>`;
 }
 

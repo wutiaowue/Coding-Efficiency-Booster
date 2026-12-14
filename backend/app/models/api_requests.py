@@ -32,6 +32,24 @@ class PinUpdate(BaseModel):
     pinned: bool
 
 
+class SessionTitleUpdate(BaseModel):
+    """重命名会话：仅修改会话标题。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=100)
+
+    @field_validator("title")
+    @classmethod
+    def validateTitle(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("会话标题不能为空")
+        if len(stripped) > 100:
+            raise ValueError("会话标题不能超过 100 字")
+        return stripped
+
+
 class CreateTaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

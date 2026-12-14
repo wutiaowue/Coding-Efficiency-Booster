@@ -252,6 +252,44 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/sessions/{session_id}/title:
+    patch:
+      tags: [Sessions]
+      summary: 重命名会话
+      description: |
+        仅修改会话标题，不改变会话的 updated_at、置顶状态与任务数据；
+        会话列表排序不受影响。标题去除首尾空白后长度须为 1–100 字。
+      operationId: updateSessionTitle
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionTitleUpdate"
+      responses:
+        "200":
+          description: 更新后的会话详情
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionDetailResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/v1/sessions/{session_id}/draft:
     put:
       tags: [Sessions]
@@ -1704,6 +1742,17 @@ components:
         pinned:
           type: boolean
           description: true 置顶，false 取消置顶
+
+    SessionTitleUpdate:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 新的会话标题，去除首尾空白后不能为空
 
     RecommendationItem:
       type: object

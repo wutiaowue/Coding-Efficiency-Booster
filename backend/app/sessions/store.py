@@ -358,6 +358,17 @@ class SqliteStore:
             if cursor.rowcount == 0:
                 raise notFound("session", sessionId)
 
+    def setSessionTitle(self, sessionId: str, title: str) -> None:
+        """重命名会话；只改 title 字段，不触碰 updated_at，不改变列表排序。"""
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE sessions SET title = ? WHERE id = ?",
+                (title, sessionId),
+            )
+            self._commit()
+            if cursor.rowcount == 0:
+                raise notFound("session", sessionId)
+
     async def addTask(self, sessionId: str, task: TaskRecord) -> None:
         with self._lock:
             sessionRow = self._row("SELECT * FROM sessions WHERE id = ?", (sessionId,))

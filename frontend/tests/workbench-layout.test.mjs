@@ -32,6 +32,13 @@ test("工作台主区全高 flex，消息区独立滚动", () => {
   assert.ok(thread.includes("overflow-y: auto"));
 });
 
+test("空白会话引导在消息区正中央", () => {
+  const thread = cssBlock(".chat-thread");
+  assert.ok(thread.includes("min-height: 100%"));
+  const empty = cssBlock(".chat-thread > .chat-empty:only-child");
+  assert.ok(empty.includes("margin: auto 0"));
+});
+
 test("输入区固定在 flex 底部，不再依赖 sticky", () => {
   const composer = cssBlock(".chat-composer-host");
   assert.ok(composer.includes("position: relative"));

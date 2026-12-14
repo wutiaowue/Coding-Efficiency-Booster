@@ -2970,7 +2970,14 @@ pre.code.small { max-height: 230px; font-size: 11px; }
   border-color: var(--accent);
   transform: translateX(-50%) translateY(1px);
 }
-.chat-thread { display: flex; flex-direction: column; gap: 12px; }
+.chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+}
+/* 空白会话的引导卡片在输入框上方的消息区内垂直居中 */
+.chat-thread > .chat-empty:only-child { margin: auto 0; }
 .chat-msg { display: flex; gap: 8px; align-items: flex-start; }
 .chat-msg-user { justify-content: flex-end; }
 .chat-avatar {

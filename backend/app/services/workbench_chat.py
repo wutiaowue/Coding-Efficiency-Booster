@@ -1,5 +1,5 @@
-"""工作台对话服务：用户发消息 → 解析仓库 → 创建任务（代码修改/只读审查由 Planner 判定）；
-已有对话上下文的追问走 LLM 意图分类，问答直接作答，新需求再创建任务。"""
+"""工作台对话服务：用户发消息 → LLM 意图分类 → 任务 / 问答 / 轻量收藏操作。
+收藏意图直接写本地 SQLite，不进入代码修改与只读审查任务流水线。"""
 
 from __future__ import annotations
 
@@ -24,13 +24,18 @@ GITHUB_URL_PATTERN = re.compile(
 SLUG_CANDIDATE_PATTERN = re.compile(
     r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?![A-Za-z0-9_./-])"
 )
+FAVORITE_INTENTS = {"favorite_add", "favorite_remove"}
 
 INTENT_SYSTEM_PROMPT = (
-    "你是工作台对话助手的前置路由器。用户已经完成若干轮任务对话，现在发来一条新消息。"
-    "请判断它的意图：\n"
-    '- "question"：针对已有任务的结果提问、要求解释、确认细节、询问原因；不需要重新执行任务；\n'
-    '- "new_task"：提出新的改动要求、调整需求、重新做一次任务；需要再次执行任务流水线。\n'
-    "只输出 JSON：{\"intent\": \"question\" 或 \"new_task\", \"reason\": \"一句话依据\"}。"
+    "你是工作台对话助手的前置路由器。请判断用户最新消息的意图：\n"
+    '- "question"：针对已有任务或对话提问、要求解释、确认细节；不创建新任务；\n'
+    '- "new_task"：提出代码改动、审查、重新执行等需要任务流水线的要求；\n'
+    '- "favorite_add"：要求收藏某个项目，例如“收藏 pallets/click”；\n'
+    '- "favorite_remove"：要求取消收藏某个项目，例如“取消收藏 pallets/click”。\n'
+    "收藏意图必须提取仓库；若消息未给出仓库，full_name 与 repo_url 输出空字符串。"
+    '只输出 JSON：{"intent": "question/new_task/favorite_add/favorite_remove",'
+    ' "reason": "一句话依据", "full_name": "owner/repo 或空字符串",'
+    ' "repo_url": "GitHub 地址或空字符串"}。'
 )
 
 ANSWER_SYSTEM_PROMPT = (
@@ -90,12 +95,18 @@ class WorkbenchChatService:
         self._store.requireSession(sessionId)
         history = self._store.listChatMessages(sessionId)
 
-        if not history:
-            intent = "new_task"
-        else:
-            intent = await self._classifyIntent(history, text)
+        try:
+            classification = await self._classifyIntent(history, text)
+        except ApiError as exc:
+            # 首条消息保持原有「直接建任务」体验；已有对话仍按路由失败处理
+            if history or exc.code != "CHAT_ROUTER_FAILED":
+                raise
+            classification = {"intent": "new_task", "reason": "意图识别失败，按新任务处理"}
+        intent = classification["intent"]
         if intent == "new_task":
             return await self._startTask(sessionId, text, hasHistory=bool(history))
+        if intent in FAVORITE_INTENTS:
+            return await self._applyFavorite(sessionId, history, text, intent, classification)
         return await self._answerQuestion(sessionId, history, text)
 
     async def _startTask(self, sessionId: str, text: str, *, hasHistory: bool) -> dict[str, Any]:
@@ -124,6 +135,85 @@ class WorkbenchChatService:
             "assistant_message": messages.get(assistantMsg["id"], assistantMsg),
             "intent": "new_task",
             "task_id": task.id,
+        }
+
+    def _resolveFavoriteRepo(
+        self, sessionId: str, text: str, classification: dict[str, Any]
+    ) -> tuple[str, str]:
+        candidates = [classification.get("full_name"), classification.get("repo_url")]
+        textRepo, _ = extractRepoFromText(text)
+        if textRepo:
+            candidates.append(textRepo)
+        candidates.append(self._store.lastSessionRepo(sessionId))
+        session = self._store.requireSession(sessionId)
+        candidates.append(session.draft.repo_url if session.draft is not None else "")
+        for candidate in candidates:
+            parsed = parseRepoInput(str(candidate or ""))
+            if parsed is None:
+                continue
+            owner, repo = parsed
+            return f"https://github.com/{owner}/{repo}", f"{owner}/{repo}"
+        raise validationError(
+            [
+                {
+                    "field": "content",
+                    "message": "未识别到有效仓库：请补充 owner/repo 或 GitHub 链接，例如 pallets/click",
+                }
+            ]
+        )
+
+    async def _applyFavorite(
+        self,
+        sessionId: str,
+        history: list[dict[str, Any]],
+        text: str,
+        intent: str,
+        classification: dict[str, Any],
+    ) -> dict[str, Any]:
+        """轻量收藏操作：只写收藏表与对话消息，不创建任务。"""
+        repoUrl, fullName = self._resolveFavoriteRepo(sessionId, text, classification)
+        slug = fullName.lower()
+        if intent == "favorite_add":
+            self._store.addFavorite(fullName, repoUrl)
+            content = f"已收藏 `{fullName}`。"
+        else:
+            existing = next(
+                (
+                    item
+                    for item in self._store.listFavorites()
+                    if str(item.get("full_name") or "").lower() == slug
+                ),
+                None,
+            )
+            if existing is None:
+                content = f"`{fullName}` 未收藏，无需取消。"
+            else:
+                self._store.removeFavorite(existing["id"])
+                content = f"已取消收藏 `{fullName}`。"
+
+        meta = {"full_name": fullName, "repo_url": repoUrl}
+        userMsg = self._store.addChatMessage(
+            sessionId,
+            "user",
+            "user_favorite",
+            text,
+            intent=intent,
+            meta=meta,
+        )
+        assistantMsg = self._store.addChatMessage(
+            sessionId,
+            "assistant",
+            "assistant_favorite",
+            content,
+            intent=intent,
+            meta=meta,
+        )
+        messages = {item["id"]: item for item in self._store.listChatMessages(sessionId)}
+        return {
+            "user_message": messages.get(userMsg["id"], userMsg),
+            "assistant_message": messages.get(assistantMsg["id"], assistantMsg),
+            "intent": intent,
+            "task_id": None,
         }
 
     async def _answerQuestion(
@@ -177,7 +267,9 @@ class WorkbenchChatService:
         requirement = requirement.strip() or text
         return repoUrl, requirement
 
-    async def _classifyIntent(self, history: list[dict[str, Any]], text: str) -> str:
+    async def _classifyIntent(
+        self, history: list[dict[str, Any]], text: str
+    ) -> dict[str, Any]:
         transcript = "\n".join(
             f'{item["role"]}: {str(item.get("content") or "")[:200]}'
             for item in history[-HISTORY_WINDOW:]
@@ -194,15 +286,21 @@ class WorkbenchChatService:
                 "对话意图识别失败，请稍后重试",
                 {"detail": str(exc)[:200]},
             ) from exc
-        intent = str((payload or {}).get("intent") or "").strip()
-        if intent not in {"question", "new_task"}:
+        data = payload if isinstance(payload, dict) else {}
+        intent = str(data.get("intent") or "").strip()
+        if intent not in {"question", "new_task"} | FAVORITE_INTENTS:
             raise ApiError(
                 503,
                 "CHAT_ROUTER_FAILED",
                 "对话意图识别结果不合法，请稍后重试",
                 {"intent": intent[:40]},
             )
-        return intent
+        return {
+            "intent": intent,
+            "reason": str(data.get("reason") or "")[:200],
+            "full_name": str(data.get("full_name") or "")[:200],
+            "repo_url": str(data.get("repo_url") or "")[:512],
+        }
 
     async def _answer(
         self, sessionId: str, history: list[dict[str, Any]], text: str

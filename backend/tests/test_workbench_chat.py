@@ -43,9 +43,17 @@ class FakeTaskManager:
 
 
 class FakeLlm:
-    def __init__(self, intent: str = "question", answer: str = "这是基于任务结果的回答。") -> None:
+    def __init__(
+        self,
+        intent: str = "new_task",
+        answer: str = "这是基于任务结果的回答。",
+        full_name: str = "",
+        repo_url: str = "",
+    ) -> None:
         self.intent = intent
         self.answer = answer
+        self.full_name = full_name
+        self.repo_url = repo_url
         self.jsonCalls = 0
         self.textCalls = 0
         self.lastPrompt = ""
@@ -53,7 +61,12 @@ class FakeLlm:
     async def completeJson(self, systemPrompt, userPrompt, **kwargs):
         self.jsonCalls += 1
         self.lastPrompt = userPrompt
-        return {"intent": self.intent, "reason": "测试"}
+        return {
+            "intent": self.intent,
+            "reason": "测试",
+            "full_name": self.full_name,
+            "repo_url": self.repo_url,
+        }
 
     async def completeText(self, systemPrompt, userPrompt, **kwargs):
         self.textCalls += 1
@@ -114,9 +127,10 @@ async def test_followup_question_answered_without_new_task(tmp_path):
     session = await store.createSession()
     manager = FakeTaskManager(store)
     llm = FakeLlm(intent="question", answer="修改集中在 utils.py 的 validate 函数。")
-    service = WorkbenchChatService(store, manager, llm)
+    service = WorkbenchChatService(store, manager, FakeLlm())
 
     await service.sendMessage(session.id, "修复 https://github.com/pallets/click 的空输入缺陷")
+    service._llm = llm
     result = await service.sendMessage(session.id, "具体改了哪些文件？")
 
     assert result["intent"] == "question"
@@ -200,3 +214,85 @@ async def test_delete_session_removes_chat_messages(tmp_path):
 
     await store.deleteSession(session.id)
     assert store.listChatMessages(session.id) == []
+
+
+async def test_favorite_add_does_not_create_task(tmp_path):
+    store = makeStore(tmp_path)
+    session = await store.createSession()
+    manager = FakeTaskManager(store)
+    llm = FakeLlm(intent="favorite_add", full_name="pallets/click")
+    service = WorkbenchChatService(store, manager, llm)
+
+    result = await service.sendMessage(session.id, "帮我收藏 pallets/click")
+
+    assert result["intent"] == "favorite_add"
+    assert result["task_id"] is None
+    assert manager.created == []
+    assert [item["full_name"] for item in store.listFavorites()] == ["pallets/click"]
+    messages = service.listMessages(session.id)
+    assert [item["kind"] for item in messages] == ["user_favorite", "assistant_favorite"]
+    assert messages[0]["intent"] == messages[1]["intent"] == "favorite_add"
+    assert "已收藏" in messages[1]["content"]
+
+
+async def test_favorite_remove_clears_collection(tmp_path):
+    store = makeStore(tmp_path)
+    session = await store.createSession()
+    store.addFavorite("pallets/click", "https://github.com/pallets/click")
+    manager = FakeTaskManager(store)
+    llm = FakeLlm(intent="favorite_remove", full_name="pallets/click")
+    service = WorkbenchChatService(store, manager, llm)
+
+    result = await service.sendMessage(session.id, "取消收藏 pallets/click")
+
+    assert result["intent"] == "favorite_remove"
+    assert result["task_id"] is None
+    assert manager.created == []
+    assert store.listFavorites() == []
+    assert "已取消收藏" in result["assistant_message"]["content"]
+
+
+async def test_favorite_without_repo_uses_latest_session_repo(tmp_path):
+    store = makeStore(tmp_path)
+    session = await store.createSession()
+    manager = FakeTaskManager(store)
+    await WorkbenchChatService(store, manager, FakeLlm()).sendMessage(
+        session.id, "修复 https://github.com/pallets/click 的空输入缺陷"
+    )
+    llm = FakeLlm(intent="favorite_add")
+    service = WorkbenchChatService(store, manager, llm)
+
+    result = await service.sendMessage(session.id, "收藏这个项目")
+
+    assert result["intent"] == "favorite_add"
+    assert [item["full_name"] for item in store.listFavorites()] == ["pallets/click"]
+    assert len(manager.created) == 1
+
+
+async def test_favorite_without_any_repo_reports_validation_error(tmp_path):
+    store = makeStore(tmp_path)
+    session = await store.createSession()
+    service = WorkbenchChatService(
+        store, FakeTaskManager(store), FakeLlm(intent="favorite_add")
+    )
+
+    with pytest.raises(ApiError) as excInfo:
+        await service.sendMessage(session.id, "收藏这个项目")
+
+    assert excInfo.value.statusCode == 422
+    assert "仓库" in excInfo.value.details["fields"][0]["message"]
+    assert store.listFavorites() == []
+    assert service.listMessages(session.id) == []
+
+
+async def test_favorite_remove_missing_repo_is_noop(tmp_path):
+    store = makeStore(tmp_path)
+    session = await store.createSession()
+    llm = FakeLlm(intent="favorite_remove", full_name="pallets/click")
+    service = WorkbenchChatService(store, FakeTaskManager(store), llm)
+
+    result = await service.sendMessage(session.id, "取消收藏 pallets/click")
+
+    assert result["intent"] == "favorite_remove"
+    assert store.listFavorites() == []
+    assert "未收藏" in result["assistant_message"]["content"]

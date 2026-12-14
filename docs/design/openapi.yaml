@@ -394,7 +394,9 @@ paths:
       summary: 发送工作台对话消息
       description: |
         自动识别意图并路由：new_task 创建任务（解析消息中的仓库地址，未带则沿用会话最近任务的仓库），
-        question 基于上下文对话历史回答。创建任务后的 SSE 进度仍通过 /api/v1/tasks/{task_id}/events。
+        question 基于上下文对话历史回答；favorite_add / favorite_remove 直接写入本地收藏表，
+        不创建任务、不执行代码流水线。收藏消息以 user_favorite / assistant_favorite 记录。
+        创建任务后的 SSE 进度仍通过 /api/v1/tasks/{task_id}/events。
       operationId: sendSessionMessage
       parameters:
         - $ref: "#/components/parameters/SessionId"
@@ -2670,7 +2672,7 @@ components:
           enum: [user, assistant]
         kind:
           type: string
-          enum: [user_task, assistant_task, user_followup, assistant_answer]
+          enum: [user_task, assistant_task, user_followup, assistant_answer, user_favorite, assistant_favorite]
         content:
           type: string
         task_id:
@@ -2678,7 +2680,7 @@ components:
           nullable: true
         intent:
           type: string
-          enum: [question, new_task]
+          enum: [question, new_task, favorite_add, favorite_remove]
           nullable: true
         status:
           type: string
@@ -2723,7 +2725,7 @@ components:
           $ref: "#/components/schemas/ChatMessage"
         intent:
           type: string
-          enum: [question, new_task]
+          enum: [question, new_task, favorite_add, favorite_remove]
         task_id:
           type: string
           nullable: true

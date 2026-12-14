@@ -884,3 +884,52 @@ def test_workbench_chat_message_api(client, keyFactory, monkeypatch):
         ).status_code
         == 422
     )
+
+
+def test_workbench_chat_favorite_api(client, keyFactory, monkeypatch):
+    runtime = client.app.state.runtime
+    sessionId = client.post(
+        "/api/v1/sessions", json={}, headers={"Idempotency-Key": keyFactory()}
+    ).json()["data"]["id"]
+
+    async def fakeAddClassify(history, text):
+        return {
+            "intent": "favorite_add",
+            "reason": "用户要求收藏项目",
+            "full_name": "pallets/click",
+            "repo_url": "",
+        }
+
+    monkeypatch.setattr(runtime.workbenchChat, "_classifyIntent", fakeAddClassify)
+    response = client.post(
+        f"/api/v1/sessions/{sessionId}/messages",
+        json={"content": "帮我收藏 pallets/click"},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["intent"] == "favorite_add"
+    assert data["task_id"] is None
+    assert data["user_message"]["kind"] == "user_favorite"
+    assert data["assistant_message"]["kind"] == "assistant_favorite"
+    assert [item["full_name"] for item in client.get("/api/v1/favorites").json()["data"]] == [
+        "pallets/click"
+    ]
+
+    async def fakeRemoveClassify(history, text):
+        return {
+            "intent": "favorite_remove",
+            "reason": "用户要求取消收藏项目",
+            "full_name": "pallets/click",
+            "repo_url": "",
+        }
+
+    monkeypatch.setattr(runtime.workbenchChat, "_classifyIntent", fakeRemoveClassify)
+    response = client.post(
+        f"/api/v1/sessions/{sessionId}/messages",
+        json={"content": "取消收藏 pallets/click"},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert response.status_code == 200
+    assert response.json()["data"]["intent"] == "favorite_remove"
+    assert client.get("/api/v1/favorites").json()["data"] == []

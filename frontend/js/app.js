@@ -1913,6 +1913,10 @@ async function sendChatMessage() {
     const counter = document.getElementById("chatCharCount");
     if (counter) counter.textContent = "0 / 2000";
     await loadChatMessages(sessionId);
+    if (data.intent === "favorite_add" || data.intent === "favorite_remove") {
+      // 工作台收藏是轻量操作：同步收藏页与两处星标，不展开任务详情
+      await loadFavorites({ refresh: true });
+    }
     if (data.task_id) {
       state.expandedTaskIds.add(data.task_id);
       await ensureTaskDetail(data.task_id, true).catch(() => {});

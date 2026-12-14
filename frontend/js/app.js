@@ -1524,6 +1524,7 @@ function autosizeAiInput() {
 
 function setView(view, options = {}) {
   const next = VIEW_HOSTS[view] ? view : "workbench";
+  const previousView = state.view;
   state.view = next;
   if (next !== "recommendations") closeRecommendPreview();
   Object.entries(VIEW_HOSTS).forEach(([key, hostId]) => {
@@ -1535,6 +1536,10 @@ function setView(view, options = {}) {
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
+  // 从其他模块切回工作台时，直接定位到当前会话的最新消息（最底部）
+  if (next === "workbench" && previousView !== "workbench") {
+    scrollChatToBottom();
+  }
   if (next === "recommendations") {
     setAiOpen(false);
     loadRecommendations();

@@ -1,5 +1,5 @@
 /**
- * 工作台会话历史点击后的滚动定位单元测试。
+ * 工作台会话历史点击与切换模块后的滚动定位单元测试。
  * 运行：node --test frontend/tests/session-scroll.test.mjs
  */
 
@@ -24,4 +24,13 @@ test("scrollChatToBottom 直接定位到对话容器最底部，不使用滚动�
   const source = appSource.slice(start, end);
   assert.ok(source.includes("target.scrollTop = target.scrollHeight"));
   assert.ok(!source.includes("smooth"));
+});
+
+test("从其他模块切换到工作台模块时，直接定位到对话底部", () => {
+  const start = appSource.indexOf("function setView");
+  const end = appSource.indexOf("function initProjectCard");
+  assert.ok(start >= 0 && end > start);
+  const source = appSource.slice(start, end);
+  assert.ok(source.includes('next === "workbench" && previousView !== "workbench"'));
+  assert.ok(source.includes("scrollChatToBottom()"));
 });

@@ -894,7 +894,7 @@ function renderChatTaskBubble(message, task, expanded, ui) {
  */
 export function renderChatThread(messages = [], tasks = {}, ui = {}, options = {}) {
   if (options.loading && !messages.length) {
-    return '<div class="chat-empty">正在加载对话记录…</div>';
+    return '<div class="chat-empty chat-empty-loading">正在加载对话记录…</div>';
   }
   const expandedTaskIds = new Set(
     options.expandedTaskIds
@@ -905,9 +905,12 @@ export function renderChatThread(messages = [], tasks = {}, ui = {}, options = {
   );
   const parts = [];
   if (!messages.length) {
-    parts.push(
-      `<div class="chat-empty">还没有对话。在下方输入需求发起第一个任务，例如「修复 https://github.com/pallets/click 的空输入缺陷」。</div>`,
-    );
+    parts.push(`
+      <div class="chat-empty">
+        <span class="chat-empty-mark" aria-hidden="true">&gt;_</span>
+        <div class="chat-empty-title">还没有对话</div>
+        <p class="chat-empty-text">在下方输入需求发起第一个任务，例如「修复 https://github.com/pallets/click 的空输入缺陷」。</p>
+      </div>`);
   }
   for (const message of messages) {
     if (message.role === "user") {

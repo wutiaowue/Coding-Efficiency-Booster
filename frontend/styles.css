@@ -2976,8 +2976,8 @@ pre.code.small { max-height: 230px; font-size: 11px; }
   gap: 12px;
   min-height: 100%;
 }
-/* 空白会话的引导卡片在输入框上方的消息区内垂直居中 */
-.chat-thread > .chat-empty:only-child { margin: auto 0; }
+/* 空白会话的引导在输入框上方的消息区内水平、垂直居中 */
+.chat-thread > .chat-empty:only-child { margin: auto; }
 .chat-msg { display: flex; gap: 8px; align-items: flex-start; }
 .chat-msg-user { justify-content: flex-end; }
 .chat-avatar {
@@ -3041,14 +3041,42 @@ pre.code.small { max-height: 230px; font-size: 11px; }
 .chat-task-actions { display: flex; gap: 8px; margin-top: 8px; }
 .chat-task-detail { margin-top: 10px; border-top: 1px dashed var(--line-soft); padding-top: 8px; }
 .chat-empty {
-  padding: 32px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 520px;
+  margin: auto;
+  padding: 40px 20px;
   text-align: center;
-  font-size: 12.5px;
   color: var(--muted);
-  border: 1px dashed var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
 }
+.chat-empty-mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 700;
+}
+.chat-empty-title {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.chat-empty-text {
+  margin: 0;
+  max-width: 46ch;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.chat-empty-loading { min-height: 200px; justify-content: center; }
 .chat-error { color: var(--red); font-size: 11.5px; }
 .chat-composer {
   border: 1px solid var(--line);

@@ -36,7 +36,7 @@ test("空白会话引导在消息区正中央", () => {
   const thread = cssBlock(".chat-thread");
   assert.ok(thread.includes("min-height: 100%"));
   const empty = cssBlock(".chat-thread > .chat-empty:only-child");
-  assert.ok(empty.includes("margin: auto 0"));
+  assert.ok(empty.includes("margin: auto;"));
 });
 
 test("输入区固定在 flex 底部，不再依赖 sticky", () => {

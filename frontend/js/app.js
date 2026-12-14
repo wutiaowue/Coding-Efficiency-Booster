@@ -27,7 +27,7 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-40";
+} from "./render.js?v=20261213-41";
 
 const state = {
   sessions: [],

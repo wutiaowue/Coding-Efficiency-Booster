@@ -55,7 +55,7 @@ function assistantTaskMessage(overrides = {}) {
 test("空对话提示用户发起第一个任务", () => {
   const html = renderChatThread([], {});
   assert.ok(html.includes("chat-empty"));
-  assert.ok(html.includes("还没有对话"));
+  assert.ok(html.includes("你好，我是你的编码提效助手"));
   assert.ok(html.includes("chat-empty-mark"));
   assert.ok(html.includes("chat-empty-title"));
   assert.ok(html.includes("chat-empty-text"));

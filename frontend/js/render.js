@@ -908,7 +908,7 @@ export function renderChatThread(messages = [], tasks = {}, ui = {}, options = {
     parts.push(`
       <div class="chat-empty">
         <span class="chat-empty-mark" aria-hidden="true">&gt;_</span>
-        <div class="chat-empty-title">还没有对话</div>
+        <div class="chat-empty-title">你好，我是你的编码提效助手</div>
         <p class="chat-empty-text">在下方输入需求发起第一个任务，例如「修复 https://github.com/pallets/click 的空输入缺陷」。</p>
       </div>`);
   }

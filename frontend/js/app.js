@@ -27,7 +27,7 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-39";
+} from "./render.js?v=20261213-40";
 
 const state = {
   sessions: [],
@@ -1798,6 +1798,8 @@ async function generateProject(options = {}) {
 
 /** 当前聊天滚动容器：桌面端为 #mainContent，窄屏下 document 才是滚动主体 */
 function getChatScrollTarget() {
+  const thread = document.getElementById("tasksHost");
+  if (thread && thread.scrollHeight - thread.clientHeight > 1) return thread;
   const scroller = document.getElementById("mainContent");
   if (scroller && scroller.scrollHeight - scroller.clientHeight > 1) return scroller;
   return document.scrollingElement || document.documentElement;
@@ -2658,7 +2660,9 @@ function bindEvents() {
       const searchInput = document.getElementById("sessionSearch");
       if (searchInput) searchInput.value = "";
       await loadSessions("");
-      const blank = state.sessions.find((item) => item.task_count === 0);
+      const blank = state.sessions.find(
+        (item) => item.task_count === 0 && (item.chat_message_count || 0) === 0,
+      );
       if (blank) {
         if (blank.id === state.currentSessionId) {
           document.getElementById("repoInput")?.focus();
@@ -3046,6 +3050,9 @@ function bindEvents() {
   window.addEventListener("beforeunload", () => streams.closeAll());
 
   // 滚动位置变化时同步「回到会话底部」按钮的显隐
+  document.getElementById("tasksHost")?.addEventListener("scroll", updateChatScrollButton, {
+    passive: true,
+  });
   document.getElementById("mainContent")?.addEventListener("scroll", updateChatScrollButton, {
     passive: true,
   });

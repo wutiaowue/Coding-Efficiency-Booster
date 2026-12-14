@@ -116,7 +116,9 @@ function renderSessionItem(session, currentSessionId) {
   const pinned = Boolean(session.pinned);
   const status = session.last_task_status
     ? `<span class="status ${session.last_task_status}" style="padding:1px 7px;font-size:10px;">${statusLabel(session.last_task_status)}</span>`
-    : '<span class="meta">空白会话</span>';
+    : (session.chat_message_count || 0) > 0
+      ? '<span class="meta">对话记录</span>'
+      : '<span class="meta">空白会话</span>';
   return `
     <div class="${classes}" data-action="select-session" data-id="${escapeHtml(session.id)}" tabindex="0">
       <div class="title" title="${escapeHtml(session.title)}">${escapeHtml(session.title)}</div>
@@ -130,8 +132,10 @@ function renderSessionItem(session, currentSessionId) {
  * @param {{expanded?: boolean}} options 折叠状态由调用方维护
  */
 export function renderSessionList(sessions, currentSessionId, options = {}) {
-  // 空白会话只用于承接新任务，不在会话历史中展示；有任务后才进入列表
-  const visible = sessions.filter((session) => (session.task_count || 0) > 0);
+  // 空白会话不展示；有任务或有工作台对话消息的会话进入历史
+  const visible = sessions.filter(
+    (session) => (session.task_count || 0) > 0 || (session.chat_message_count || 0) > 0,
+  );
   if (!visible.length) {
     return `<div class="empty-state" style="margin-top:18px;font-size:12px;">暂无会话，点击上方开始</div>`;
   }

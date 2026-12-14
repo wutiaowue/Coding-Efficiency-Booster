@@ -933,3 +933,8 @@ def test_workbench_chat_favorite_api(client, keyFactory, monkeypatch):
     assert response.status_code == 200
     assert response.json()["data"]["intent"] == "favorite_remove"
     assert client.get("/api/v1/favorites").json()["data"] == []
+
+    sessions = client.get("/api/v1/sessions?limit=100").json()["data"]
+    target = next(item for item in sessions if item["id"] == sessionId)
+    assert target["task_count"] == 0
+    assert target["chat_message_count"] == 4

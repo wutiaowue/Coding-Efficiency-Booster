@@ -71,6 +71,19 @@ test("空白会话不计入阈值", () => {
   assert.ok(!html.includes("新会话"));
 });
 
+test("有收藏对话但无任务的会话显示在历史中", () => {
+  const sessions = [
+    { id: "sess_chat", title: "收藏 pallets/click", task_count: 0, chat_message_count: 2 },
+    { id: "sess_blank", title: "新会话", task_count: 0, chat_message_count: 0 },
+  ];
+  const html = renderSessionList(sessions, null);
+  assert.equal(countItems(html), 1);
+  assert.ok(html.includes("收藏 pallets/click"));
+  assert.ok(html.includes("对话记录"));
+  assert.ok(!html.includes("空白会话"));
+  assert.ok(!html.includes("sess_blank"));
+});
+
 test("空列表展示空态", () => {
   const html = renderSessionList([], null);
   assert.ok(html.includes("暂无会话"));

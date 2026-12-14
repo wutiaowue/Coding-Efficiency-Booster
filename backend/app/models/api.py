@@ -98,6 +98,7 @@ class SessionSummary(BaseModel):
     updated_at: str
     pinned: bool = False
     task_count: int
+    chat_message_count: int = 0
     last_task_status: str | None = None
     running_task_id: str | None = None
 

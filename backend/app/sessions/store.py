@@ -281,6 +281,7 @@ class SqliteStore:
             f"""
             SELECT s.id, s.title, s.created_at, s.updated_at, s.pinned,
                    (SELECT COUNT(*) FROM session_tasks st WHERE st.session_id = s.id) AS task_count,
+                   (SELECT COUNT(*) FROM chat_messages cm WHERE cm.session_id = s.id) AS chat_message_count,
                    (SELECT t.status FROM session_tasks st JOIN tasks t ON t.id = st.task_id
                      WHERE st.session_id = s.id ORDER BY st.position DESC LIMIT 1) AS last_task_status,
                    (SELECT t.id FROM session_tasks st JOIN tasks t ON t.id = st.task_id
@@ -302,6 +303,7 @@ class SqliteStore:
                 "updated_at": row["updated_at"],
                 "pinned": bool(row["pinned"]),
                 "task_count": row["task_count"],
+                "chat_message_count": row["chat_message_count"],
                 "last_task_status": row["last_task_status"],
                 "running_task_id": row["running_task_id"],
             }

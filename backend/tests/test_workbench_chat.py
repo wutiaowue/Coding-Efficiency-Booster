@@ -9,6 +9,7 @@ import pytest
 from app.core.errors import ApiError
 from app.sessions.models import TaskRecord
 from app.sessions.store import SqliteStore
+from app.services.llm import LlmError
 from app.services.workbench_chat import WorkbenchChatService, extractRepoFromText
 
 
@@ -57,6 +58,8 @@ class FakeLlm:
         self.jsonCalls = 0
         self.textCalls = 0
         self.lastPrompt = ""
+        self.lastSystemPrompt = ""
+        self.textPrompts: list[str] = []
 
     async def completeJson(self, systemPrompt, userPrompt, **kwargs):
         self.jsonCalls += 1
@@ -71,7 +74,14 @@ class FakeLlm:
     async def completeText(self, systemPrompt, userPrompt, **kwargs):
         self.textCalls += 1
         self.lastPrompt = userPrompt
+        self.lastSystemPrompt = systemPrompt
+        self.textPrompts.append(userPrompt)
         return self.answer
+
+
+class FailingTitleLlm(FakeLlm):
+    async def completeText(self, systemPrompt, userPrompt, **kwargs):
+        raise LlmError("标题模型不可用")
 
 
 def test_extract_repo_from_text_variants():
@@ -92,7 +102,8 @@ async def test_first_message_creates_task_and_two_messages(tmp_path):
     store = makeStore(tmp_path)
     session = await store.createSession()
     manager = FakeTaskManager(store)
-    service = WorkbenchChatService(store, manager, FakeLlm())
+    llm = FakeLlm()
+    service = WorkbenchChatService(store, manager, llm)
 
     result = await service.sendMessage(
         session.id, "修复 https://github.com/pallets/click 的空输入缺陷，并补充测试"
@@ -109,6 +120,7 @@ async def test_first_message_creates_task_and_two_messages(tmp_path):
     assert messages[0]["role"] == "user" and messages[1]["role"] == "assistant"
     assert messages[0]["task_id"] == messages[1]["task_id"] == result["task_id"]
     assert messages[1]["status"] == "running"
+    assert llm.textCalls == 0  # 正常任务沿用需求标题，不额外调用标题模型
 
 
 async def test_first_message_without_repo_uses_session_repo_or_reports_error(tmp_path):
@@ -296,3 +308,36 @@ async def test_favorite_remove_missing_repo_is_noop(tmp_path):
     assert result["intent"] == "favorite_remove"
     assert store.listFavorites() == []
     assert "未收藏" in result["assistant_message"]["content"]
+
+
+async def test_favorite_generates_session_title_and_chat_count(tmp_path):
+    store = makeStore(tmp_path)
+    session = await store.createSession()
+    llm = FakeLlm(
+        intent="favorite_add",
+        full_name="pallets/click",
+        answer="收藏 pallets/click",
+    )
+    service = WorkbenchChatService(store, FakeTaskManager(store), llm)
+
+    await service.sendMessage(session.id, "帮我收藏项目 pallets/click")
+
+    assert store.requireSession(session.id).title == "收藏 pallets/click"
+    assert llm.textCalls == 1
+    assert "标题" in llm.lastSystemPrompt
+    listed = next(item for item in store.listSessions(None, 10, None)[0] if item["id"] == session.id)
+    assert listed["task_count"] == 0
+    assert listed["chat_message_count"] == 2
+
+
+async def test_favorite_title_falls_back_to_first_message(tmp_path):
+    store = makeStore(tmp_path)
+    session = await store.createSession()
+    llm = FailingTitleLlm(intent="favorite_add", full_name="pallets/click")
+    service = WorkbenchChatService(store, FakeTaskManager(store), llm)
+    text = "帮我收藏项目 pallets/click"
+
+    result = await service.sendMessage(session.id, text)
+
+    assert result["intent"] == "favorite_add"
+    assert store.requireSession(session.id).title == text[:24]

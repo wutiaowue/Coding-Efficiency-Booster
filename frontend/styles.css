@@ -2911,9 +2911,19 @@ pre.code.small { max-height: 230px; font-size: 11px; }
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
   gap: 18px;
-  align-items: start;
+  height: 100%;
+  min-height: 0;
+  align-items: stretch;
 }
-.workbench-chat-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.workbench-chat-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+.chat-thread-host { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .workbench-sessions {
   display: flex;
   flex-direction: column;
@@ -2934,8 +2944,8 @@ pre.code.small { max-height: 230px; font-size: 11px; }
 .workbench-sessions .session-delete,
 .workbench-sessions .session-pin,
 .workbench-sessions .session-more { color: var(--muted); }
-/* 对话输入区吸附在滚动视口底部，长对话也能随时继续追问 */
-.chat-composer-host { position: sticky; bottom: 0; z-index: 5; background: var(--canvas); padding-top: 4px; }
+/* 输入区作为全高 flex 的最后一项固定在底部，消息区独立滚动 */
+.chat-composer-host { position: relative; flex: 0 0 auto; z-index: 5; background: var(--canvas); padding-top: 4px; }
 /* 输入框正上方的「回到会话底部」圆形箭头按钮 */
 .chat-scroll-bottom {
   position: absolute;

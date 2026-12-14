@@ -1514,7 +1514,7 @@ components:
 
     SessionSummary:
       type: object
-      required: [id, title, created_at, updated_at, pinned, task_count, last_task_status, running_task_id]
+      required: [id, title, created_at, updated_at, pinned, task_count, chat_message_count, last_task_status, running_task_id]
       properties:
         id:
           type: string
@@ -1533,6 +1533,10 @@ components:
           type: integer
           minimum: 0
           maximum: 50
+        chat_message_count:
+          type: integer
+          minimum: 0
+          description: 工作台对话消息条数；有对话无任务的会话也会出现在历史中
         last_task_status:
           type: string
           nullable: true

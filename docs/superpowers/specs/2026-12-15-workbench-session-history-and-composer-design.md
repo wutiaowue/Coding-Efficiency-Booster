@@ -33,6 +33,7 @@
 - `listSessions` 返回 `chat_message_count`。
 - `SessionSummary` OpenAPI schema 与 API 文档同步新增字段。
 - 前端会话列表显示条件改为“有任务或有对话消息”。
+- “新建会话”只复用 `task_count === 0 && chat_message_count === 0` 的会话，避免误选已有收藏对话的会话。
 - 收藏会话首条消息成功后生成 LLM 标题并写回 `sessions.title`。
 - 工作台全高 flex 布局调整。
 - 滚动目标从整页/主内容区改为 `#tasksHost`。

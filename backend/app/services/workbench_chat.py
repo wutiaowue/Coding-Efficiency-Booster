@@ -44,6 +44,12 @@ ANSWER_SYSTEM_PROMPT = (
     "上下文没有的信息要明确说明，不要编造。只输出回答正文，不要重复问题。"
 )
 
+SESSION_TITLE_SYSTEM_PROMPT = (
+    "你是工作台会话的标题生成器。根据用户的首条消息，生成一个不超过 24 字的简体中文标题。"
+    "标题应概括用户的具体操作或需求，不要使用引号、标点开头、换行或解释。"
+    "只输出标题正文。"
+)
+
 
 def extractRepoFromText(text: str) -> tuple[str | None, str]:
     """从自然语言消息中提取 GitHub 仓库引用，返回 (规范化仓库地址, 去掉引用后的文本)。"""
@@ -209,12 +215,40 @@ class WorkbenchChatService:
             meta=meta,
         )
         messages = {item["id"]: item for item in self._store.listChatMessages(sessionId)}
+        await self._ensureChatSessionTitle(sessionId, history, text)
         return {
             "user_message": messages.get(userMsg["id"], userMsg),
             "assistant_message": messages.get(assistantMsg["id"], assistantMsg),
             "intent": intent,
             "task_id": None,
         }
+
+    async def _ensureChatSessionTitle(
+        self, sessionId: str, history: list[dict[str, Any]], firstText: str
+    ) -> None:
+        """收藏会话首条消息成功后生成标题；失败时回退首条消息摘要，不影响收藏结果。"""
+        if history:
+            return
+        session = self._store.requireSession(sessionId)
+        if session.title != "新会话":
+            return
+        title = ""
+        try:
+            title = str(
+                await self._llm.completeText(
+                    SESSION_TITLE_SYSTEM_PROMPT,
+                    f"用户首条消息：{firstText}",
+                    maxTokens=80,
+                    temperature=0.1,
+                )
+                or ""
+            )
+        except LlmError:
+            title = ""
+        fallback = re.sub(r"\s+", " ", firstText).strip()[:24]
+        title = re.sub(r"\s+", " ", title).strip()[:24] or fallback
+        if title:
+            self._store.setSessionTitle(sessionId, title)
 
     async def _answerQuestion(
         self, sessionId: str, history: list[dict[str, Any]], text: str

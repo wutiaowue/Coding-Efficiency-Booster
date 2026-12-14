@@ -89,7 +89,8 @@ CREATE TABLE IF NOT EXISTS project_summaries (
     payload_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    pinned INTEGER NOT NULL DEFAULT 0
+    pinned INTEGER NOT NULL DEFAULT 0,
+    display_name TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_project_summaries_updated
@@ -178,6 +179,9 @@ def _ensureColumns(connection: sqlite3.Connection) -> None:
         connection.execute(
             "ALTER TABLE project_summaries ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"
         )
+        connection.commit()
+    if "display_name" not in summaryColumns:
+        connection.execute("ALTER TABLE project_summaries ADD COLUMN display_name TEXT")
         connection.commit()
 
 

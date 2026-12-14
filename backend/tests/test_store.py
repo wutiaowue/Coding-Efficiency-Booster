@@ -438,6 +438,15 @@ def test_project_summary_pin_and_delete(tmp_path, monkeypatch):
     items = reopened.listProjectSummaries(10)
     assert [item["id"] for item in items] == [third["id"], second["id"], first["id"]]
 
+    # 重命名只改 display_name，不影响排序
+    reopened.setProjectSummaryDisplayName(first["id"], "自定义历史总结")
+    items = reopened.listProjectSummaries(10)
+    assert [item["id"] for item in items] == [third["id"], second["id"], first["id"]]
+    assert next(item for item in items if item["id"] == first["id"])["display_name"] == "自定义历史总结"
+    with pytest.raises(ApiError) as excInfo:
+        reopened.setProjectSummaryDisplayName("psum_missing", "名称")
+    assert excInfo.value.code == "NOT_FOUND"
+
     # 删除记录：列表与详情同时消失，重复删除报 404
     reopened.deleteProjectSummary(second["id"])
     assert [item["id"] for item in reopened.listProjectSummaries(10)] == [

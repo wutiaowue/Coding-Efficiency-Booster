@@ -662,6 +662,17 @@ class SqliteStore:
             if cursor.rowcount == 0:
                 raise notFound("project_summary", summaryId)
 
+    def setProjectSummaryDisplayName(self, summaryId: str, displayName: str) -> None:
+        """重命名历史总结的显示名称；只改 display_name，不修改 updated_at。"""
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE project_summaries SET display_name = ? WHERE id = ?",
+                (displayName, summaryId),
+            )
+            self._commit()
+            if cursor.rowcount == 0:
+                raise notFound("project_summary", summaryId)
+
     def deleteProjectSummary(self, summaryId: str) -> None:
         """删除一条历史总结记录。"""
         with self._lock:
@@ -686,6 +697,7 @@ class SqliteStore:
         return {
             "id": row["id"],
             "full_name": row["full_name"],
+            "display_name": row["display_name"],
             "repo_url": row["repo_url"],
             "language": row["language"],
             "stars": int(row["stars"]),

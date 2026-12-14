@@ -1,4 +1,4 @@
-﻿import { api, ApiError, streamAiChat } from "./api.js?v=20261213-32";
+﻿import { api, ApiError, streamAiChat } from "./api.js?v=20261213-33";
 import { initTheme } from "./theme.js?v=20261213-21";
 import { TaskStreamManager } from "./stream.js?v=20261213-21";
 import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-21";
@@ -25,7 +25,7 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-35";
+} from "./render.js?v=20261213-36";
 
 const state = {
   sessions: [],
@@ -116,7 +116,9 @@ let aiRenderTimer = null;
 let aiHistorySearchTimer = null;
 let sessionPress = null;
 let sessionMenuId = null;
+let sessionMenuKind = null;
 let renameSessionId = null;
+let renameKind = "session";
 let projectCard = null;
 let recommendPreviewCard = null;
 const refreshTimers = new Map();
@@ -2290,17 +2292,23 @@ function closeSessionMenu() {
     .querySelectorAll('[data-action="toggle-session-menu"][aria-expanded="true"]')
     .forEach((button) => button.setAttribute("aria-expanded", "false"));
   sessionMenuId = null;
+  sessionMenuKind = null;
 }
 
 function openSessionMenu(button) {
   const menu = document.getElementById("sessionMenu");
   if (!menu) return;
   const sessionId = button.dataset.id;
+  const kind = button.dataset.menuKind || "session";
   sessionMenuId = sessionId;
+  sessionMenuKind = kind;
   menu.dataset.id = sessionId;
-  const session = state.sessions.find((item) => item.id === sessionId);
+  const target =
+    kind === "project-history"
+      ? state.projects.history.find((item) => item.id === sessionId)
+      : state.sessions.find((item) => item.id === sessionId);
   const pinItem = menu.querySelector('[data-action="session-menu-pin"]');
-  if (pinItem) pinItem.setAttribute("aria-pressed", String(Boolean(session?.pinned)));
+  if (pinItem) pinItem.setAttribute("aria-pressed", String(Boolean(target?.pinned)));
   menu.classList.remove("hidden");
   const rect = button.getBoundingClientRect();
   const menuRect = menu.getBoundingClientRect();
@@ -2334,11 +2342,33 @@ function openRenameSession(sessionId) {
     (state.session && state.session.id === sessionId ? state.session : null);
   if (!session) return;
   renameSessionId = sessionId;
+  renameKind = "session";
   const modal = document.getElementById("renameSessionModal");
   const input = document.getElementById("renameSessionInput");
   const errorBox = document.getElementById("renameSessionError");
   if (!modal || !input) return;
+  document.getElementById("renameSessionTitle").textContent = "重命名会话";
+  document.querySelector('label[for="renameSessionInput"]').textContent = "会话标题";
   input.value = session.title || "";
+  errorBox.textContent = "";
+  errorBox.classList.add("hidden");
+  modal.classList.remove("hidden");
+  input.focus();
+  input.select();
+}
+
+function openRenameProjectHistory(summaryId) {
+  const item = state.projects.history.find((entry) => entry.id === summaryId);
+  if (!item) return;
+  renameSessionId = summaryId;
+  renameKind = "project-history";
+  const modal = document.getElementById("renameSessionModal");
+  const input = document.getElementById("renameSessionInput");
+  const errorBox = document.getElementById("renameSessionError");
+  if (!modal || !input) return;
+  document.getElementById("renameSessionTitle").textContent = "重命名历史记录";
+  document.querySelector('label[for="renameSessionInput"]').textContent = "显示名称";
+  input.value = item.display_name || item.full_name || "";
   errorBox.textContent = "";
   errorBox.classList.add("hidden");
   modal.classList.remove("hidden");
@@ -2349,6 +2379,7 @@ function openRenameSession(sessionId) {
 function closeRenameSessionModal() {
   document.getElementById("renameSessionModal")?.classList.add("hidden");
   renameSessionId = null;
+  renameKind = "session";
 }
 
 async function submitRenameSession(event) {
@@ -2359,18 +2390,28 @@ async function submitRenameSession(event) {
   const errorBox = document.getElementById("renameSessionError");
   const title = (input?.value || "").trim();
   if (!title) {
-    errorBox.textContent = "会话标题不能为空";
+    errorBox.textContent = renameKind === "project-history" ? "显示名称不能为空" : "会话标题不能为空";
     errorBox.classList.remove("hidden");
     input?.focus();
     return;
   }
   if (title.length > 100) {
-    errorBox.textContent = "会话标题不能超过 100 字";
+    errorBox.textContent =
+      renameKind === "project-history" ? "显示名称不能超过 100 字" : "会话标题不能超过 100 字";
     errorBox.classList.remove("hidden");
     input?.focus();
     return;
   }
   try {
+    if (renameKind === "project-history") {
+      const payload = await api.renameProjectSummary(sessionId, title);
+      const item = state.projects.history.find((entry) => entry.id === sessionId);
+      if (item) item.display_name = payload.data.display_name;
+      closeRenameSessionModal();
+      renderProjectHistoryArea();
+      showToast("历史记录已重命名", "ok");
+      return;
+    }
     const payload = await api.renameSession(sessionId, title);
     const updated = payload.data;
     const session = state.sessions.find((item) => item.id === sessionId);
@@ -2550,18 +2591,30 @@ function bindEvents() {
     } else if (action === "session-menu-pin") {
       event.stopPropagation();
       const menuSessionId = sessionMenuId;
+      const menuKind = sessionMenuKind;
       closeSessionMenu();
-      if (menuSessionId) await toggleSessionPin(menuSessionId);
+      if (menuSessionId) {
+        if (menuKind === "project-history") await toggleProjectPin(menuSessionId);
+        else await toggleSessionPin(menuSessionId);
+      }
     } else if (action === "session-menu-rename") {
       event.stopPropagation();
       const menuSessionId = sessionMenuId;
+      const menuKind = sessionMenuKind;
       closeSessionMenu();
-      if (menuSessionId) openRenameSession(menuSessionId);
+      if (menuSessionId) {
+        if (menuKind === "project-history") openRenameProjectHistory(menuSessionId);
+        else openRenameSession(menuSessionId);
+      }
     } else if (action === "session-menu-delete") {
       event.stopPropagation();
       const menuSessionId = sessionMenuId;
+      const menuKind = sessionMenuKind;
       closeSessionMenu();
-      if (menuSessionId) await deleteSession(menuSessionId);
+      if (menuSessionId) {
+        if (menuKind === "project-history") await deleteProjectHistory(menuSessionId);
+        else await deleteSession(menuSessionId);
+      }
     } else if (action === "close-rename-session") {
       closeRenameSessionModal();
     } else if (action === "delete-session") {

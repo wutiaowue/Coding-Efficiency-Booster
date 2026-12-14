@@ -322,6 +322,7 @@ class RepoOverviewResponse(BaseModel):
 class ProjectSummaryItem(BaseModel):
     id: str
     full_name: str
+    display_name: str | None = None
     repo_url: str
     language: str | None = None
     stars: int = 0
@@ -344,6 +345,16 @@ class ProjectSummaryPinData(BaseModel):
 
 class ProjectSummaryPinResponse(BaseModel):
     data: ProjectSummaryPinData
+    trace_id: str
+
+
+class ProjectSummaryTitleData(BaseModel):
+    id: str
+    display_name: str
+
+
+class ProjectSummaryTitleResponse(BaseModel):
+    data: ProjectSummaryTitleData
     trace_id: str
 
 

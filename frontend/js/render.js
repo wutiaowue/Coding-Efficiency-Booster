@@ -494,6 +494,7 @@ const PROJECT_HISTORY_COLLAPSE_LIMIT = 6;
 function renderProjectHistoryItem(item, activeId) {
   const active = item.id === activeId;
   const pinned = Boolean(item.pinned);
+  const displayName = item.display_name || item.full_name;
   const classes = [
     "project-history-item",
     active ? "active" : "",
@@ -501,7 +502,6 @@ function renderProjectHistoryItem(item, activeId) {
   ]
     .filter(Boolean)
     .join(" ");
-  const pinTitle = pinned ? "取消置顶" : "置顶历史总结";
   const degraded =
     item.summary_source && item.summary_source !== "llm"
       ? '<span class="warn">总结不可用</span>'
@@ -512,7 +512,7 @@ function renderProjectHistoryItem(item, activeId) {
         data-action="open-project-history" data-id="${escapeHtml(item.id)}"
         aria-pressed="${active ? "true" : "false"}"
         title="${escapeHtml(item.repo_url || item.full_name)}">
-        <span class="project-history-name">${escapeHtml(item.full_name)}</span>
+        <span class="project-history-name">${escapeHtml(displayName)}</span>
         ${item.tagline ? `<span class="project-history-tagline">${escapeHtml(item.tagline)}</span>` : ""}
         <span class="project-history-meta">
           ${pinned ? '<span class="pin-flag">置顶</span>' : ""}
@@ -522,12 +522,7 @@ function renderProjectHistoryItem(item, activeId) {
           ${degraded}
         </span>
       </button>
-      <button class="project-history-pin ${pinned ? "on" : ""}" type="button"
-        data-action="toggle-project-pin" data-id="${escapeHtml(item.id)}"
-        title="${pinTitle}" aria-label="${pinTitle}" aria-pressed="${pinned ? "true" : "false"}">${PIN_ICON}</button>
-      <button class="project-history-delete" type="button"
-        data-action="delete-project-history" data-id="${escapeHtml(item.id)}"
-        title="删除历史记录" aria-label="删除历史记录">×</button>
+      <button class="session-menu-trigger" type="button" data-action="toggle-session-menu" data-menu-kind="project-history" data-id="${escapeHtml(item.id)}" data-tip="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false">${MORE_ICON}</button>
     </div>`;
 }
 

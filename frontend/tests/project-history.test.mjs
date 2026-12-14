@@ -69,18 +69,29 @@ test("当前回看的记录标记为 active", () => {
   assert.ok(html.includes('aria-pressed="true"'));
 });
 
-test("每条记录都有置顶与删除入口，置顶态有明确标记", () => {
+test("每条记录只有一个「更多」三点入口，置顶态有明确标记", () => {
   const items = makeItems(2);
   items[0].pinned = true;
   const html = renderProjectHistory(items, "sum_1");
-  assert.equal((html.match(/data-action="toggle-project-pin"/g) || []).length, 2);
-  assert.equal((html.match(/data-action="delete-project-history"/g) || []).length, 2);
+  assert.equal((html.match(/data-action="toggle-session-menu"/g) || []).length, 2);
+  assert.equal((html.match(/data-menu-kind="project-history"/g) || []).length, 2);
+  assert.ok(html.includes('data-tip="更多"'));
+  assert.ok(html.includes('aria-label="更多"'));
+  assert.ok(html.includes('aria-haspopup="menu"'));
+  assert.ok(html.includes('aria-expanded="false"'));
   assert.ok(html.includes('<div class="project-history-item active pinned">'));
-  assert.ok(html.includes("取消置顶"));
-  assert.ok(html.includes("置顶历史总结"));
   assert.ok(html.includes('<span class="pin-flag">置顶</span>'));
-  assert.equal((html.match(/class="project-history-pin on"/g) || []).length, 1);
-  assert.ok(html.includes("删除历史记录"));
+  assert.ok(!html.includes('data-action="toggle-project-pin"'));
+  assert.ok(!html.includes('data-action="delete-project-history"'));
+  assert.ok(!html.includes('project-history-pin on'));
+});
+
+test("display_name 存在时优先作为历史记录显示名", () => {
+  const items = makeItems(2);
+  items[0].display_name = "我的自定义名称";
+  const html = renderProjectHistory(items, "sum_1");
+  assert.ok(html.includes('<span class="project-history-name">我的自定义名称</span>'));
+  assert.ok(html.includes('<span class="project-history-name">owner2/repo2</span>'));
 });
 
 test("加载、异常与空态不受折叠影响", () => {

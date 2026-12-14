@@ -103,6 +103,10 @@ export const api = {
     request("PATCH", `/api/v1/repos/summaries/${encodeURIComponent(summaryId)}`, {
       body: { pinned },
     }),
+  renameProjectSummary: (summaryId, displayName) =>
+    request("PATCH", `/api/v1/repos/summaries/${encodeURIComponent(summaryId)}/title`, {
+      body: { display_name: displayName },
+    }),
   deleteProjectSummary: (summaryId) =>
     request("DELETE", `/api/v1/repos/summaries/${encodeURIComponent(summaryId)}`),
   getRecommendations: ({ limit = 6, refresh = false } = {}) =>

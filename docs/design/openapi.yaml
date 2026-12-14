@@ -838,6 +838,47 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/repos/summaries/{summaryId}/title:
+    patch:
+      tags: [Repos]
+      summary: 重命名历史总结
+      description: 仅修改历史总结在列表中的显示名称，不改变 updated_at、置顶状态与总结内容。
+      operationId: updateProjectSummaryTitle
+      parameters:
+        - name: summaryId
+          in: path
+          required: true
+          description: 历史总结 ID（psum_ 前缀）
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectSummaryTitleUpdate"
+      responses:
+        "200":
+          description: 更新后的显示名称
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectSummaryTitleResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/v1/recommendations:
     get:
       tags: [Recommendations]
@@ -1681,6 +1722,10 @@ components:
         full_name:
           type: string
           example: octocat/Hello-World
+        display_name:
+          type: string
+          nullable: true
+          description: 用户重命名后的列表显示名称；为空时展示 full_name
         repo_url:
           type: string
           format: uri
@@ -1731,6 +1776,32 @@ components:
               type: string
             pinned:
               type: boolean
+        trace_id:
+          type: string
+
+    ProjectSummaryTitleUpdate:
+      type: object
+      additionalProperties: false
+      required: [display_name]
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 新的历史总结显示名称，去除首尾空白后不能为空
+
+    ProjectSummaryTitleResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          type: object
+          required: [id, display_name]
+          properties:
+            id:
+              type: string
+            display_name:
+              type: string
         trace_id:
           type: string
 

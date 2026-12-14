@@ -46,3 +46,11 @@ test("重命名弹窗与后端重命名接口已接通", () => {
   assert.ok(appSource.includes("api.renameSession(sessionId, title)"));
   assert.ok(appSource.includes("async function submitRenameSession(event)"));
 });
+
+test("项目展示历史总结列表同样使用三点按钮与同一套操作菜单", () => {
+  assert.ok(renderSource.includes('data-menu-kind="project-history"'));
+  assert.ok(appSource.includes("function openRenameProjectHistory(summaryId)"));
+  assert.ok(appSource.includes("api.renameProjectSummary(sessionId, title)"));
+  assert.ok(appSource.includes('menuKind === "project-history"'));
+  assert.ok(css.includes(".project-history-item:hover .session-menu-trigger"));
+});

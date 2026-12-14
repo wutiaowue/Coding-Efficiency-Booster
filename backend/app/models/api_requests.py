@@ -50,6 +50,24 @@ class SessionTitleUpdate(BaseModel):
         return stripped
 
 
+class ProjectSummaryTitleUpdate(BaseModel):
+    """重命名历史总结：仅修改列表显示名称。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("display_name")
+    @classmethod
+    def validateDisplayName(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("历史总结名称不能为空")
+        if len(stripped) > 100:
+            raise ValueError("历史总结名称不能超过 100 字")
+        return stripped
+
+
 class CreateTaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -15,9 +15,10 @@ from app.models.api import (
     ProjectSummaryDetailResponse,
     ProjectSummaryListResponse,
     ProjectSummaryPinResponse,
+    ProjectSummaryTitleResponse,
     RepoOverviewResponse,
 )
-from app.models.api_requests import PinUpdate
+from app.models.api_requests import PinUpdate, ProjectSummaryTitleUpdate
 
 router = APIRouter(prefix="/api/v1", tags=["Repos"])
 
@@ -84,3 +85,17 @@ async def deleteProjectSummary(request: Request, summaryId: str) -> Response:
     runtime = getRuntime(request)
     await asyncio.to_thread(runtime.store.deleteProjectSummary, summaryId)
     return Response(status_code=204)
+
+
+@router.patch(
+    "/repos/summaries/{summaryId}/title", response_model=ProjectSummaryTitleResponse
+)
+async def updateProjectSummaryTitle(
+    request: Request, summaryId: str, payload: ProjectSummaryTitleUpdate
+) -> dict:
+    """重命名历史总结的列表显示名称；不改变记录更新时间和置顶状态。"""
+    runtime = getRuntime(request)
+    await asyncio.to_thread(
+        runtime.store.setProjectSummaryDisplayName, summaryId, payload.display_name
+    )
+    return envelope({"id": summaryId, "display_name": payload.display_name})

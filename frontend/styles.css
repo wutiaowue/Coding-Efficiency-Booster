@@ -435,6 +435,8 @@ body.sidebar-resizing * {
 .session-menu-trigger svg { fill: currentColor; }
 .session-item:hover .session-menu-trigger,
 .session-item:focus-within .session-menu-trigger,
+.project-history-item:hover .session-menu-trigger,
+.project-history-item:focus-within .session-menu-trigger,
 .session-menu-trigger:focus { opacity: 1; }
 @media (hover: none) {
   .session-menu-trigger { opacity: 1; }
@@ -1351,7 +1353,7 @@ body.sidebar-resizing * {
   flex-direction: column;
   gap: 4px;
   width: 100%;
-  padding: 10px 58px 10px 11px;
+  padding: 10px 30px 10px 11px;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;

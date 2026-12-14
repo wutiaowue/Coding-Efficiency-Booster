@@ -640,6 +640,23 @@ def test_project_summary_pin_and_delete_api(client, keyFactory):
     assert listing[0]["id"] == record["id"]
     assert listing[0]["pinned"] is True
 
+    renamed = client.patch(
+        f"/api/v1/repos/summaries/{record['id']}/title",
+        json={"display_name": "  我的历史总结  "},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["data"] == {"id": record["id"], "display_name": "我的历史总结"}
+    assert client.get("/api/v1/repos/summaries?limit=10").json()["data"][0]["display_name"] == "我的历史总结"
+
+    emptyName = client.patch(
+        f"/api/v1/repos/summaries/{record['id']}/title",
+        json={"display_name": "   "},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert emptyName.status_code == 422
+    assert emptyName.json()["code"] == "VALIDATION_ERROR"
+
     deleted = client.delete(
         f"/api/v1/repos/summaries/{record['id']}",
         headers={"Idempotency-Key": keyFactory()},

@@ -1,4 +1,5 @@
 import { escapeHtml, formatCount, formatTime } from "./utils/format.js?v=20261213-18";
+import { renderMarkdown } from "./utils/markdown.js?v=20261213-18";
 
 export { escapeHtml, formatTime };
 
@@ -665,4 +666,135 @@ export function renderRecommendProfile(profile) {
   const tags = [...languages, ...(profile.topics || []).slice(0, 3), ...(profile.keywords || []).slice(0, 3)];
   if (!tags.length) return "";
   return `匹配依据：${tags.map((tag) => escapeHtml(String(tag))).join(" · ")}`;
+}
+
+/* ---------------- 工作台对话流 ---------------- */
+
+const CHAT_STATUS_LABELS = {
+  pending: "待处理",
+  running: "执行中",
+  done: "已完成",
+  failed: "异常失败",
+  stopped: "已终止",
+};
+const CHAT_TASK_TYPE_LABELS = {
+  code_change: "代码修改任务",
+  read_only: "只读审查任务",
+};
+
+export function chatStatusLabel(status) {
+  return CHAT_STATUS_LABELS[status] || CHAT_STATUS_LABELS.pending;
+}
+
+function renderChatStatusBadge(status) {
+  const key = CHAT_STATUS_LABELS[status] ? status : "pending";
+  return `<span class="chat-status ${key}">${CHAT_STATUS_LABELS[key]}</span>`;
+}
+
+function renderChatText(text) {
+  return escapeHtml(String(text || "")).replace(/\n/g, "<br />");
+}
+
+function renderChatTaskBubble(message, task, expandedTaskId, ui) {
+  const taskId = String(message.task_id || "");
+  const status = task?.status || message.status || "pending";
+  const taskType = message.task_type || (task?.task_card?.read_only ? "read_only" : task ? "code_change" : null);
+  const typeBadge = taskType
+    ? `<span class="chat-task-type">${CHAT_TASK_TYPE_LABELS[taskType] || escapeHtml(taskType)}</span>`
+    : "";
+  const expanded = Boolean(taskId) && taskId === expandedTaskId;
+  const detail = expanded && task ? `<div class="chat-task-detail">${renderTaskBody(task, ui)}</div>` : "";
+  const progress = task?.last_message
+    ? `<div class="chat-task-progress">${escapeHtml(task.last_message)}</div>`
+    : "";
+  return `
+    <div class="chat-msg chat-msg-assistant">
+      <div class="chat-avatar" aria-hidden="true">AI</div>
+      <div class="chat-bubble chat-bubble-assistant chat-task-bubble">
+        <div class="chat-bubble-meta">
+          <span class="chat-role">助手</span>
+          ${renderChatStatusBadge(status)}
+          ${typeBadge}
+        </div>
+        <div class="chat-text">${renderChatText(message.content)}</div>
+        ${progress}
+        <div class="chat-task-actions">
+          <button class="btn btn-small" type="button" data-action="toggle-task" data-id="${escapeHtml(taskId)}">${expanded ? "收起执行详情" : "展开执行详情"}</button>
+          ${
+            status === "running"
+              ? `<button class="btn btn-small btn-danger" type="button" data-action="stop-task" data-id="${escapeHtml(taskId)}">终止任务</button>`
+              : ""
+          }
+        </div>
+        ${detail}
+      </div>
+    </div>`;
+}
+
+/**
+ * 工作台对话线程：用户气泡（右）+ 助手气泡（左），按时间顺序展示。
+ * @param {Array} messages 对话消息
+ * @param {Object} tasks 任务快照（state.tasks）
+ * @param {Object} ui 任务详情 UI 状态（diff/验证轮次）
+ * @param {{pending?: boolean, loading?: boolean, error?: string}} options
+ */
+export function renderChatThread(messages = [], tasks = {}, ui = {}, options = {}) {
+  if (options.loading && !messages.length) {
+    return '<div class="chat-empty">正在加载对话记录…</div>';
+  }
+  const parts = [];
+  if (!messages.length) {
+    parts.push(
+      `<div class="chat-empty">还没有对话。在下方输入需求发起第一个任务，例如「修复 https://github.com/pallets/click 的空输入缺陷」。</div>`,
+    );
+  }
+  for (const message of messages) {
+    if (message.role === "user") {
+      parts.push(`
+        <div class="chat-msg chat-msg-user">
+          <div class="chat-bubble chat-bubble-user">${renderChatText(message.content)}</div>
+        </div>`);
+    } else if (message.kind === "assistant_task") {
+      const task = message.task_id ? tasks[message.task_id] : null;
+      parts.push(renderChatTaskBubble(message, task, options.expandedTaskId || null, ui));
+    } else {
+      parts.push(`
+        <div class="chat-msg chat-msg-assistant">
+          <div class="chat-avatar" aria-hidden="true">AI</div>
+          <div class="chat-bubble chat-bubble-assistant">
+            <div class="chat-bubble-meta"><span class="chat-role">助手</span><span class="chat-task-type">回答</span></div>
+            <div class="chat-text ai-md">${renderMarkdown(message.content)}</div>
+          </div>
+        </div>`);
+    }
+  }
+  if (options.pending) {
+    parts.push(`
+      <div class="chat-msg chat-msg-assistant">
+        <div class="chat-avatar" aria-hidden="true">AI</div>
+        <div class="chat-bubble chat-bubble-assistant">
+          <div class="chat-bubble-meta"><span class="chat-role">助手</span>${renderChatStatusBadge("pending")}</div>
+          <div class="chat-text">正在识别任务并派发执行…</div>
+        </div>
+      </div>`);
+  }
+  if (options.error) {
+    parts.push(`<div class="chat-error">${escapeHtml(options.error)}</div>`);
+  }
+  return `<div class="chat-thread">${parts.join("")}</div>`;
+}
+
+/** 工作台对话输入框（替代原任务输入卡） */
+export function renderChatComposer({ sending = false, error = "" } = {}) {
+  return `
+    <div class="chat-composer">
+      <textarea id="chatInput" class="chat-input" maxlength="2000" rows="2"
+        placeholder="用自然语言描述你的需求，可带 GitHub 仓库链接，例如：修复 https://github.com/pallets/click 的空输入缺陷"></textarea>
+      <div class="chat-composer-foot">
+        <span class="chat-hint">Enter 发送 · Shift+Enter 换行 · 自动识别「代码修改 / 只读审查」</span>
+        <span class="counter" id="chatCharCount">0 / 2000</span>
+        <button class="btn btn-primary" id="chatSendBtn" type="button" data-action="send-chat" ${sending ? "disabled" : ""}>${sending ? "执行中…" : "发送"}</button>
+      </div>
+      <div class="form-error hidden" id="chatError">${escapeHtml(error || "")}</div>
+    </div>`;
 }

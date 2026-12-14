@@ -19,6 +19,7 @@ from app.services.preflight import PreflightService
 from app.services.recommendation import RecommendationService
 from app.services.repo_overview import RepoOverviewService
 from app.services.summary_llm import SummaryClient
+from app.services.workbench_chat import WorkbenchChatService
 from app.services.workspace import WorkspaceService
 from app.sessions.store import SqliteStore
 
@@ -42,6 +43,7 @@ class Runtime:
     verifier: VerifierAgent
     reviewer: ReviewerAgent
     taskManager: TaskManager
+    workbenchChat: WorkbenchChatService
 
 
 def validateStartup(settings: AppSettings) -> None:
@@ -104,6 +106,7 @@ def buildRuntime(settings: AppSettings) -> Runtime:
         dockerService=dockerService,
         llm=llm,
     )
+    workbenchChat = WorkbenchChatService(store=store, taskManager=taskManager, llm=llm)
     return Runtime(
         settings=settings,
         settingsService=settingsService,
@@ -122,4 +125,5 @@ def buildRuntime(settings: AppSettings) -> Runtime:
         verifier=verifier,
         reviewer=reviewer,
         taskManager=taskManager,
+        workbenchChat=workbenchChat,
     )

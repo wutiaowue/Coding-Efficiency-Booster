@@ -127,6 +127,21 @@ CREATE INDEX IF NOT EXISTS idx_ai_conversations_updated
 
 CREATE INDEX IF NOT EXISTS idx_ai_conversations_repo
     ON ai_conversations (repo_slug, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    content TEXT NOT NULL,
+    task_id TEXT,
+    intent TEXT,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_session
+    ON chat_messages (session_id, created_at);
 """
 
 

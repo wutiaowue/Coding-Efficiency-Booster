@@ -62,6 +62,12 @@ export const api = {
     request("GET", `/api/v1/sessions?limit=100${query ? `&q=${encodeURIComponent(query)}` : ""}`),
   createSession: () => request("POST", "/api/v1/sessions", { body: {} }),
   getSession: (sessionId) => request("GET", `/api/v1/sessions/${encodeURIComponent(sessionId)}`),
+  listSessionMessages: (sessionId) =>
+    request("GET", `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`),
+  sendSessionMessage: (sessionId, content) =>
+    request("POST", `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
+      body: { content },
+    }),
   setSessionPinned: (sessionId, pinned) =>
     request("PATCH", `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
       body: { pinned },

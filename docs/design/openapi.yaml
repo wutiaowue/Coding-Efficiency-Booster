@@ -330,6 +330,66 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/sessions/{session_id}/messages:
+    get:
+      tags: [Chat]
+      summary: 工作台对话消息列表
+      operationId: listSessionMessages
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200":
+          description: 按创建时间正序的对话消息
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatMessageListResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Chat]
+      summary: 发送工作台对话消息
+      description: |
+        自动识别意图并路由：new_task 创建任务（解析消息中的仓库地址，未带则沿用会话最近任务的仓库），
+        question 基于上下文对话历史回答。创建任务后的 SSE 进度仍通过 /api/v1/tasks/{task_id}/events。
+      operationId: sendSessionMessage
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatMessageRequest"
+      responses:
+        "200":
+          description: 消息已处理
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatSendResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/v1/tasks/{task_id}:
     get:
       tags: [Tasks]
@@ -2314,6 +2374,86 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/RerunTaskData"
+        trace_id:
+          type: string
+
+    ChatMessage:
+      type: object
+      required: [id, session_id, role, kind, content, created_at]
+      properties:
+        id:
+          type: string
+        session_id:
+          type: string
+        role:
+          type: string
+          enum: [user, assistant]
+        kind:
+          type: string
+          enum: [user_task, assistant_task, user_followup, assistant_answer]
+        content:
+          type: string
+        task_id:
+          type: string
+          nullable: true
+        intent:
+          type: string
+          enum: [question, new_task]
+          nullable: true
+        status:
+          type: string
+          enum: [running, done, failed, stopped]
+          nullable: true
+        task_type:
+          type: string
+          enum: [read_only, code_change]
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    ChatMessageListResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatMessage"
+        trace_id:
+          type: string
+
+    ChatMessageRequest:
+      type: object
+      required: [content]
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          example: 这个任务的审查结论是什么？
+
+    ChatSendData:
+      type: object
+      required: [user_message, assistant_message, intent]
+      properties:
+        user_message:
+          $ref: "#/components/schemas/ChatMessage"
+        assistant_message:
+          $ref: "#/components/schemas/ChatMessage"
+        intent:
+          type: string
+          enum: [question, new_task]
+        task_id:
+          type: string
+          nullable: true
+
+    ChatSendResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/ChatSendData"
         trace_id:
           type: string
 

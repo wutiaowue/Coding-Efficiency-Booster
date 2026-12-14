@@ -1,0 +1,237 @@
+"""工作台对话服务：用户发消息 → 解析仓库 → 创建任务（代码修改/只读审查由 Planner 判定）；
+已有对话上下文的追问走 LLM 意图分类，问答直接作答，新需求再创建任务。"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from typing import Any
+
+from app.core.errors import ApiError, validationError
+from app.services.llm import LlmClient, LlmError
+from app.services.repo_overview import parseRepoInput
+
+logger = logging.getLogger(__name__)
+
+MESSAGE_LIMIT = 2000
+HISTORY_WINDOW = 12
+TASK_CONTEXT_LIMIT = 6000
+
+GITHUB_URL_PATTERN = re.compile(
+    r"https?://(?:www\.)?github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?/?"
+)
+SLUG_CANDIDATE_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?![A-Za-z0-9_./-])"
+)
+
+INTENT_SYSTEM_PROMPT = (
+    "你是工作台对话助手的前置路由器。用户已经完成若干轮任务对话，现在发来一条新消息。"
+    "请判断它的意图：\n"
+    '- "question"：针对已有任务的结果提问、要求解释、确认细节、询问原因；不需要重新执行任务；\n'
+    '- "new_task"：提出新的改动要求、调整需求、重新做一次任务；需要再次执行任务流水线。\n'
+    "只输出 JSON：{\"intent\": \"question\" 或 \"new_task\", \"reason\": \"一句话依据\"}。"
+)
+
+ANSWER_SYSTEM_PROMPT = (
+    "你是工作台的对话助手。下面给你本次会话的任务上下文（任务需求、状态、任务卡、审查结论等）。"
+    "请基于这些上下文回答用户的追问：使用简体中文，简洁准确，可引用具体文件与结论；"
+    "上下文没有的信息要明确说明，不要编造。只输出回答正文，不要重复问题。"
+)
+
+
+def extractRepoFromText(text: str) -> tuple[str | None, str]:
+    """从自然语言消息中提取 GitHub 仓库引用，返回 (规范化仓库地址, 去掉引用后的文本)。"""
+    raw = str(text or "")
+    match = GITHUB_URL_PATTERN.search(raw)
+    if match is not None:
+        parsed = parseRepoInput(match.group(0))
+        if parsed is not None:
+            repoUrl = f"https://github.com/{parsed[0]}/{parsed[1]}"
+            rest = (raw[: match.start()] + " " + raw[match.end() :]).strip()
+            return repoUrl, rest or raw
+    for candidate in SLUG_CANDIDATE_PATTERN.findall(raw):
+        lowered = candidate.lower()
+        if lowered.startswith(("github.com/", "www.", "http")):
+            continue
+        parsed = parseRepoInput(candidate)
+        if parsed is None:
+            continue
+        repoUrl = f"https://github.com/{parsed[0]}/{parsed[1]}"
+        rest = raw.replace(candidate, " ", 1).strip()
+        return repoUrl, rest or raw
+    return None, raw
+
+
+class WorkbenchChatService:
+    """工作台对话：消息存储 + 任务路由 + LLM 意图分类与问答。"""
+
+    def __init__(self, store: Any, taskManager: Any, llm: LlmClient) -> None:
+        self._store = store
+        self._taskManager = taskManager
+        self._llm = llm
+
+    # ---------- 读 ----------
+
+    def listMessages(self, sessionId: str) -> list[dict[str, Any]]:
+        self._store.requireSession(sessionId)
+        return self._store.listChatMessages(sessionId)
+
+    # ---------- 写 ----------
+
+    async def sendMessage(self, sessionId: str, content: str) -> dict[str, Any]:
+        text = str(content or "").strip()
+        if not text:
+            raise validationError([{"field": "content", "message": "消息不能为空"}])
+        if len(text) > MESSAGE_LIMIT:
+            raise validationError(
+                [{"field": "content", "message": f"消息不能超过 {MESSAGE_LIMIT} 字"}]
+            )
+        self._store.requireSession(sessionId)
+        history = self._store.listChatMessages(sessionId)
+
+        if not history:
+            intent = "new_task"
+        else:
+            intent = await self._classifyIntent(history, text)
+        if intent == "new_task":
+            return await self._startTask(sessionId, text, hasHistory=bool(history))
+        return await self._answerQuestion(sessionId, history, text)
+
+    async def _startTask(self, sessionId: str, text: str, *, hasHistory: bool) -> dict[str, Any]:
+        repoUrl, requirement = self._resolveRepo(sessionId, text)
+        task = await self._taskManager.createTask(sessionId, repoUrl, requirement)
+        userMsg = self._store.addChatMessage(
+            sessionId,
+            "user",
+            "user_followup" if hasHistory else "user_task",
+            text,
+            taskId=task.id,
+            intent="new_task" if hasHistory else None,
+            meta={"repo_url": repoUrl},
+        )
+        assistantMsg = self._store.addChatMessage(
+            sessionId,
+            "assistant",
+            "assistant_task",
+            f"已受理任务，正在执行：{requirement[:120]}",
+            taskId=task.id,
+            meta={"repo_url": repoUrl},
+        )
+        messages = {item["id"]: item for item in self._store.listChatMessages(sessionId)}
+        return {
+            "user_message": messages.get(userMsg["id"], userMsg),
+            "assistant_message": messages.get(assistantMsg["id"], assistantMsg),
+            "intent": "new_task",
+            "task_id": task.id,
+        }
+
+    async def _answerQuestion(
+        self, sessionId: str, history: list[dict[str, Any]], text: str
+    ) -> dict[str, Any]:
+        session = self._store.requireSession(sessionId)
+        userMsg = self._store.addChatMessage(
+            sessionId, "user", "user_followup", text, intent="question"
+        )
+        lastTaskId = session.task_ids[0] if session.task_ids else None
+        try:
+            answer = await self._answer(sessionId, history, text)
+        except LlmError as exc:
+            raise ApiError(
+                503,
+                "CHAT_ANSWER_FAILED",
+                "助手回答生成失败，请稍后重试",
+                {"detail": str(exc)[:200]},
+            ) from exc
+        assistantMsg = self._store.addChatMessage(
+            sessionId,
+            "assistant",
+            "assistant_answer",
+            answer,
+            taskId=lastTaskId,
+            intent="question",
+        )
+        messages = {item["id"]: item for item in self._store.listChatMessages(sessionId)}
+        return {
+            "user_message": messages.get(userMsg["id"], userMsg),
+            "assistant_message": messages.get(assistantMsg["id"], assistantMsg),
+            "intent": "question",
+            "task_id": lastTaskId,
+        }
+
+    # ---------- 路由与上下文 ----------
+
+    def _resolveRepo(self, sessionId: str, text: str) -> tuple[str, str]:
+        repoUrl, requirement = extractRepoFromText(text)
+        if not repoUrl:
+            repoUrl = self._store.lastSessionRepo(sessionId)
+        if not repoUrl:
+            raise validationError(
+                [
+                    {
+                        "field": "content",
+                        "message": "未识别到仓库地址：请在消息中附上 GitHub 链接或 owner/repo，例如 https://github.com/pallets/click",
+                    }
+                ]
+            )
+        requirement = requirement.strip() or text
+        return repoUrl, requirement
+
+    async def _classifyIntent(self, history: list[dict[str, Any]], text: str) -> str:
+        transcript = "\n".join(
+            f'{item["role"]}: {str(item.get("content") or "")[:200]}'
+            for item in history[-HISTORY_WINDOW:]
+        )
+        prompt = f"对话历史：\n{transcript}\n\n用户最新消息：{text}"
+        try:
+            payload = await self._llm.completeJson(
+                INTENT_SYSTEM_PROMPT, prompt, maxTokens=300, temperature=0.1
+            )
+        except LlmError as exc:
+            raise ApiError(
+                503,
+                "CHAT_ROUTER_FAILED",
+                "对话意图识别失败，请稍后重试",
+                {"detail": str(exc)[:200]},
+            ) from exc
+        intent = str((payload or {}).get("intent") or "").strip()
+        if intent not in {"question", "new_task"}:
+            raise ApiError(
+                503,
+                "CHAT_ROUTER_FAILED",
+                "对话意图识别结果不合法，请稍后重试",
+                {"intent": intent[:40]},
+            )
+        return intent
+
+    async def _answer(
+        self, sessionId: str, history: list[dict[str, Any]], text: str
+    ) -> str:
+        transcript = "\n".join(
+            f'{item["role"]}: {str(item.get("content") or "")[:300]}'
+            for item in history[-HISTORY_WINDOW:]
+        )
+        context = self._taskContext(sessionId)
+        prompt = (
+            f"任务上下文：\n{context}\n\n最近对话：\n{transcript}\n\n"
+            f"用户追问：{text}"
+        )
+        return await self._llm.completeText(
+            ANSWER_SYSTEM_PROMPT, prompt, maxTokens=1400, temperature=0.3
+        )
+
+    def _taskContext(self, sessionId: str) -> str:
+        session = self._store.requireSession(sessionId)
+        entries: list[dict[str, Any]] = []
+        for taskId in session.task_ids[:3]:
+            task = self._store.getTask(taskId)
+            if task is None:
+                continue
+            detail = task.toDetail()
+            detail.pop("logs", None)
+            detail.pop("context", None)
+            entries.append(detail)
+        text = json.dumps(entries, ensure_ascii=False)
+        if len(text) > TASK_CONTEXT_LIMIT:
+            text = text[:TASK_CONTEXT_LIMIT] + "…"
+        return text

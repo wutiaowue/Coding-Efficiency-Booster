@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import ai, recommendations, repos, sessions, settings, sse, system, tasks
+from app.api import ai, chat, recommendations, repos, sessions, settings, sse, system, tasks
 from app.api.system import APP_VERSION
 from app.config import PROJECT_ROOT, AppSettings
 from app.core.errors import ApiError
@@ -135,6 +135,7 @@ app.include_router(repos.router)
 app.include_router(recommendations.router)
 app.include_router(ai.router)
 app.include_router(sessions.router)
+app.include_router(chat.router)
 app.include_router(tasks.router)
 app.include_router(sse.router)
 

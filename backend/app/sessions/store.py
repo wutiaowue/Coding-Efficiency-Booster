@@ -429,6 +429,7 @@ class SqliteStore:
                 (sessionId,),
             )
             self._db.execute("DELETE FROM session_tasks WHERE session_id = ?", (sessionId,))
+            self._db.execute("DELETE FROM chat_messages WHERE session_id = ?", (sessionId,))
             self._db.execute("DELETE FROM sessions WHERE id = ?", (sessionId,))
             self._commit()
             return taskIds
@@ -729,6 +730,97 @@ class SqliteStore:
             ],
             "summaries": summaries,
         }
+
+    # ---------- 工作台对话消息 ----------
+
+    @staticmethod
+    def _toChatMessage(row: sqlite3.Row) -> dict[str, Any]:
+        taskCard = _load(row["task_card_json"], None)
+        taskType = None
+        if isinstance(taskCard, dict):
+            taskType = "read_only" if taskCard.get("read_only") else "code_change"
+        return {
+            "id": row["id"],
+            "session_id": row["session_id"],
+            "role": row["role"],
+            "kind": row["kind"],
+            "content": row["content"],
+            "task_id": row["task_id"],
+            "intent": row["intent"],
+            "status": row["task_status"],
+            "task_type": taskType,
+            "created_at": row["created_at"],
+        }
+
+    def listChatMessages(self, sessionId: str) -> list[dict[str, Any]]:
+        """按时间正序返回会话的对话消息；任务类消息带上任务状态与任务类型。"""
+        rows = self._rows(
+            """
+            SELECT m.id, m.session_id, m.role, m.kind, m.content, m.task_id, m.intent,
+                   m.meta_json, m.created_at,
+                   t.status AS task_status,
+                   t.task_card_json AS task_card_json
+              FROM chat_messages m
+              LEFT JOIN tasks t ON t.id = m.task_id
+             WHERE m.session_id = ?
+             ORDER BY m.created_at ASC, m.rowid ASC
+            """,
+            (sessionId,),
+        )
+        return [self._toChatMessage(row) for row in rows]
+
+    def addChatMessage(
+        self,
+        sessionId: str,
+        role: str,
+        kind: str,
+        content: str,
+        *,
+        taskId: str | None = None,
+        intent: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        messageId = newId("msg")
+        now = utcNowIso()
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO chat_messages"
+                " (id, session_id, role, kind, content, task_id, intent, meta_json, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    messageId,
+                    sessionId,
+                    role,
+                    kind,
+                    content,
+                    taskId,
+                    intent,
+                    _dump(meta or {}) or "{}",
+                    now,
+                ),
+            )
+            self._commit()
+        return {
+            "id": messageId,
+            "session_id": sessionId,
+            "role": role,
+            "kind": kind,
+            "content": content,
+            "task_id": taskId,
+            "intent": intent,
+            "status": None,
+            "task_type": None,
+            "created_at": now,
+        }
+
+    def lastSessionRepo(self, sessionId: str) -> str | None:
+        """会话最近一次任务使用的仓库：对话消息未带仓库地址时沿用。"""
+        row = self._row(
+            "SELECT repo_url FROM tasks WHERE session_id = ?"
+            " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (sessionId,),
+        )
+        return row["repo_url"] if row is not None else None
 
     # ---------- AI 对话历史 ----------
 

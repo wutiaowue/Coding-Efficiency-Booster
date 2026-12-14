@@ -74,6 +74,9 @@ class TaskManager:
         self._docker = dockerService
         self._llm = llm
         self._lock = asyncio.Lock()
+        # 运行中任务的活对象引用：store 每次查询都会重建 TaskRecord（asyncio_task/process 等
+        # 仅进程内字段不在库里），取消必须作用在 createTask 时创建的这个对象上。
+        self._activeTasks: dict[str, TaskRecord] = {}
 
     # ---------- 对外操作 ----------
 
@@ -86,6 +89,7 @@ class TaskManager:
             await self._assertModelConfigured()
             task = self._buildTask(sessionId, normalizedUrl, requirement)
             await self._store.addTask(sessionId, task)
+            self._activeTasks[task.id] = task
             task.asyncio_task = asyncio.create_task(self._runTaskSafely(task))
             return task
 
@@ -104,12 +108,13 @@ class TaskManager:
             await self._assertModelConfigured()
             task = self._buildTask(session.id, source.repo_url, source.requirement)
             await self._store.addTask(session.id, task)
+            self._activeTasks[task.id] = task
             task.asyncio_task = asyncio.create_task(self._runTaskSafely(task))
             return source, task
 
     async def stopTask(self, taskId: str) -> TaskRecord:
         async with self._lock:
-            task = self._store.requireTask(taskId)
+            task = self._activeTasks.get(taskId) or self._store.requireTask(taskId)
             if task.status != "running":
                 raise conflict(
                     "TASK_NOT_RUNNING",
@@ -131,13 +136,11 @@ class TaskManager:
         async with self._lock:
             session = self._store.requireSession(sessionId)
             taskIds = list(session.task_ids)
-            running = [
-                self._store.getTask(taskId)
-                for taskId in taskIds
-                if self._store.getTask(taskId) is not None
-                and self._store.getTask(taskId).status == "running"
-            ]
-            runningTasks = [task for task in running if task is not None]
+            runningTasks = []
+            for taskId in taskIds:
+                task = self._activeTasks.get(taskId) or self._store.getTask(taskId)
+                if task is not None and task.status == "running":
+                    runningTasks.append(task)
             if runningTasks and not cancelRunning:
                 raise conflict(
                     "SESSION_HAS_RUNNING_TASK",
@@ -263,6 +266,7 @@ class TaskManager:
                 await self._docker.pruneDepsImages(4)
                 task.image_tag = None
             task.asyncio_task = None
+            self._activeTasks.pop(task.id, None)
             await self._store.touchSession(task.session_id)
 
     async def _execute(self, task: TaskRecord) -> None:

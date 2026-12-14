@@ -457,3 +457,33 @@ class AiChatConversationListData(BaseModel):
 class AiChatConversationListResponse(BaseModel):
     data: AiChatConversationListData
     trace_id: str
+
+
+class ChatMessage(BaseModel):
+    id: str
+    session_id: str
+    role: str
+    kind: str
+    content: str
+    task_id: str | None = None
+    intent: str | None = None
+    status: str | None = None
+    task_type: str | None = None
+    created_at: str
+
+
+class ChatMessageListResponse(BaseModel):
+    data: list[ChatMessage]
+    trace_id: str
+
+
+class ChatSendData(BaseModel):
+    user_message: ChatMessage
+    assistant_message: ChatMessage
+    intent: str
+    task_id: str | None = None
+
+
+class ChatSendResponse(BaseModel):
+    data: ChatSendData
+    trace_id: str

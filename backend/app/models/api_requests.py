@@ -125,3 +125,8 @@ class AiChatStreamRequest(BaseModel):
         if sum(len(item) for item in cleaned) > 8000:
             raise ValueError("引用总长度不能超过 8000 字")
         return cleaned
+
+class ChatMessageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1, max_length=2000)

@@ -1,4 +1,4 @@
-﻿import { api, ApiError, streamAiChat } from "./api.js?v=20261213-26";
+﻿import { api, ApiError, streamAiChat } from "./api.js?v=20261213-31";
 import { initTheme } from "./theme.js?v=20261213-21";
 import { TaskStreamManager } from "./stream.js?v=20261213-21";
 import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-21";
@@ -16,6 +16,8 @@ import {
   formatTime,
   normalizeTask,
   renderBanner,
+  renderChatComposer,
+  renderChatThread,
   renderEnvChips,
   renderInputCard,
   renderProjectHistory,
@@ -23,7 +25,7 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-30";
+} from "./render.js?v=20261213-32";
 
 const state = {
   sessions: [],
@@ -76,6 +78,12 @@ const state = {
     data: null,
     loaded: false,
   },
+  chat: {
+    messages: [],
+    loading: false,
+    error: "",
+    sending: false,
+  },
   recommendPreview: {
     seq: 0,
     repoUrl: "",
@@ -102,6 +110,7 @@ let confirmResolver = null;
 let overviewRequestSeq = 0;
 let historyRequestSeq = 0;
 let aiHistorySeq = 0;
+let chatRequestSeq = 0;
 let aiRenderTimer = null;
 let aiHistorySearchTimer = null;
 let sessionPress = null;
@@ -396,12 +405,9 @@ function renderBannerArea() {
 }
 
 function renderInput() {
-  document.getElementById("inputHost").innerHTML = renderInputCard({
-    session: state.session,
-    system: state.system,
-    submitting: state.submitting,
-    error: "",
-  });
+  const host = document.getElementById("inputHost");
+  if (!host) return;
+  host.innerHTML = renderChatComposer({ sending: state.chat.sending, error: "" });
 }
 
 /* ---------------- 视图切换与项目展示 ---------------- */
@@ -1627,16 +1633,110 @@ async function generateProject(options = {}) {
 }
 
 function renderTaskArea() {
-  document.getElementById("tasksHost").innerHTML = renderTasks(
-    state.session,
-    state.tasks,
-    state.expandedTaskId,
-    state.ui,
-  );
+  const host = document.getElementById("tasksHost");
+  if (!host) return;
+  host.innerHTML = renderChatThread(state.chat.messages, state.tasks, state.ui, {
+    pending: state.chat.sending,
+    loading: state.chat.loading,
+    expandedTaskId: state.expandedTaskId,
+    error: state.chat.error,
+  });
+  host.scrollTop = host.scrollHeight;
+  const scroller = document.getElementById("mainContent");
+  if (scroller) scroller.scrollTop = scroller.scrollHeight;
   const scrollHost = document.querySelector(
     `[data-log-scroll="${CSS.escape(state.expandedTaskId || "")}"]`,
   );
   if (scrollHost) scrollHost.scrollTop = scrollHost.scrollHeight;
+}
+
+/* ---------------- 工作台对话 ---------------- */
+
+async function loadChatMessages(sessionId) {
+  const seq = ++chatRequestSeq;
+  state.chat.loading = true;
+  state.chat.error = "";
+  renderTaskArea();
+  try {
+    const payload = await api.listSessionMessages(sessionId);
+    if (seq !== chatRequestSeq || state.currentSessionId !== sessionId) return;
+    state.chat.messages = payload.data || [];
+    state.chat.loading = false;
+    renderTaskArea();
+  } catch (error) {
+    if (seq !== chatRequestSeq) return;
+    state.chat.loading = false;
+    state.chat.error = error.message || "对话记录加载失败";
+    renderTaskArea();
+  }
+}
+
+function setChatError(message) {
+  state.chat.error = message || "";
+  const box = document.getElementById("chatError");
+  if (box) {
+    box.textContent = message || "";
+    box.classList.toggle("hidden", !message);
+  }
+}
+
+function setChatBusy(busy) {
+  const button = document.getElementById("chatSendBtn");
+  if (button) {
+    button.disabled = busy;
+    button.textContent = busy ? "执行中…" : "发送";
+  }
+}
+
+/** 工作台对话发送：自动识别任务类型 / 追问由后端意图分类路由 */
+async function sendChatMessage() {
+  if (state.chat.sending) return;
+  const input = document.getElementById("chatInput");
+  const content = (input?.value || "").trim();
+  if (!content) {
+    setChatError("请输入内容");
+    return;
+  }
+  if (content.length > 2000) {
+    setChatError("内容不能超过 2000 字");
+    return;
+  }
+  setChatError("");
+  let sessionId = state.currentSessionId;
+  try {
+    if (!sessionId) {
+      const created = await api.createSession();
+      sessionId = created.data.id;
+      state.currentSessionId = sessionId;
+      state.session = created.data;
+      state.chat.messages = [];
+      mergeTaskSummaries(created.data.tasks || []);
+    }
+    state.chat.sending = true;
+    setChatBusy(true);
+    renderTaskArea();
+    const payload = await api.sendSessionMessage(sessionId, content);
+    const data = payload.data || {};
+    if (input) input.value = "";
+    const counter = document.getElementById("chatCharCount");
+    if (counter) counter.textContent = "0 / 2000";
+    await loadChatMessages(sessionId);
+    if (data.task_id) {
+      state.expandedTaskId = data.task_id;
+      await ensureTaskDetail(data.task_id, true).catch(() => {});
+      const task = state.tasks[data.task_id];
+      if (task && task.status === "running") streams.open(data.task_id);
+    }
+    await Promise.all([loadSessions(), refreshSessionSummary(sessionId)]);
+    renderTaskArea();
+  } catch (error) {
+    setChatError(error.message || "发送失败");
+    showToast(error.message || "发送失败", "error");
+  } finally {
+    state.chat.sending = false;
+    setChatBusy(false);
+    renderTaskArea();
+  }
 }
 
 /* ---------------- 数据加载 ---------------- */
@@ -1687,6 +1787,8 @@ async function loadSessions(query = state.searchQuery) {
     ) {
       state.currentSessionId = null;
       state.session = null;
+      state.chat.messages = [];
+      state.chat.error = "";
       renderInput();
       renderTaskArea();
     }
@@ -1753,6 +1855,8 @@ async function selectSession(sessionId, options = {}) {
     state.currentSessionId = sessionId;
     state.session = payload.data;
     state.expandedTaskId = options.taskId || null;
+    state.chat.messages = [];
+    state.chat.error = "";
     mergeTaskSummaries(payload.data.tasks);
     const running = (payload.data.tasks || []).filter((task) => task.status === "running");
     await Promise.all(
@@ -1764,6 +1868,7 @@ async function selectSession(sessionId, options = {}) {
       if (state.expandedTaskId) await ensureTaskDetail(state.expandedTaskId, true).catch(() => {});
     }
     running.forEach((task) => streams.open(task.id));
+    await loadChatMessages(sessionId);
     renderInput();
     renderTaskArea();
     renderSidebar();
@@ -2293,6 +2398,8 @@ function bindEvents() {
       toggleSessionList(target);
     } else if (action === "submit-task") {
       await submitTask();
+    } else if (action === "send-chat") {
+      await sendChatMessage();
     } else if (action === "toggle-task") {
       const taskId = target.dataset.id;
       if (state.expandedTaskId === taskId) {
@@ -2398,6 +2505,10 @@ function bindEvents() {
       state.searchQuery = event.target.value;
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => loadSessions(state.searchQuery), 300);
+    } else if (event.target.id === "chatInput") {
+      const counter = document.getElementById("chatCharCount");
+      if (counter) counter.textContent = `${event.target.value.length} / 2000`;
+      setChatError("");
     } else if (event.target.id === "reqInput") {
       const counter = document.getElementById("charCount");
       if (counter) counter.textContent = `${event.target.value.length} / 2000`;
@@ -2433,6 +2544,14 @@ function bindEvents() {
       if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
       event.preventDefault();
       sendAiMessage();
+      return;
+    }
+    if (event.target.id === "chatInput" && event.key === "Enter") {
+      if (event.isComposing) return;
+      // Enter 发送；Shift/Ctrl/Alt/Meta + Enter 换行
+      if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+      event.preventDefault();
+      sendChatMessage();
       return;
     }
     if (event.target.id === "projectRepoInput" && event.key === "Enter") {

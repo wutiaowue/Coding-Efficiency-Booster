@@ -729,3 +729,52 @@ def test_repo_preview_does_not_write_history(client, monkeypatch):
     assert data["summary"] is None
     # 预览不写入历史总结记录
     assert runtime.store.listProjectSummaries(10) == []
+
+def test_workbench_chat_message_api(client, keyFactory, monkeypatch):
+    from app.sessions.models import TaskRecord
+
+    runtime = client.app.state.runtime
+    sessionId = client.post(
+        "/api/v1/sessions", json={}, headers={"Idempotency-Key": keyFactory()}
+    ).json()["data"]["id"]
+
+    async def fakeCreateTask(sid, repoUrl, requirement):
+        task = TaskRecord(
+            id="task_chat_api",
+            session_id=sid,
+            trace_id="trc_chat_api",
+            repo_url=repoUrl,
+            requirement=requirement,
+            config_snapshot={},
+        )
+        await runtime.store.addTask(sid, task)
+        return task
+
+    monkeypatch.setattr(runtime.taskManager, "createTask", fakeCreateTask)
+
+    response = client.post(
+        f"/api/v1/sessions/{sessionId}/messages",
+        json={"content": "修复 https://github.com/pallets/click 的空输入缺陷"},
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["intent"] == "new_task"
+    assert data["task_id"] == "task_chat_api"
+    assert data["user_message"]["kind"] == "user_task"
+
+    listing = client.get(f"/api/v1/sessions/{sessionId}/messages")
+    assert listing.status_code == 200
+    items = listing.json()["data"]
+    assert [item["kind"] for item in items] == ["user_task", "assistant_task"]
+    assert items[1]["task_id"] == "task_chat_api"
+
+    assert client.get("/api/v1/sessions/sess_missing/messages").status_code == 404
+    assert (
+        client.post(
+            f"/api/v1/sessions/{sessionId}/messages",
+            json={"content": ""},
+            headers={"Idempotency-Key": keyFactory()},
+        ).status_code
+        == 422
+    )

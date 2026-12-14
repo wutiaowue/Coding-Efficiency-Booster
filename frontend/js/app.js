@@ -1657,19 +1657,10 @@ function updateChatScrollButton() {
   button.classList.toggle("hidden", isNearScrollBottom(getChatScrollTarget()));
 }
 
-/**
- * 滚动对话容器到底部。
- * 默认立即定位；options.smooth 时平滑滚动（点击会话历史切换会话时使用）。
- */
-function scrollChatToBottom(options = {}) {
+function scrollChatToBottom() {
   const target = getChatScrollTarget();
   if (!target) return;
-  if (options.smooth) {
-    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-    target.scrollTo({ top: target.scrollHeight, behavior: reducedMotion ? "auto" : "smooth" });
-  } else {
-    target.scrollTop = target.scrollHeight;
-  }
+  target.scrollTop = target.scrollHeight;
   updateChatScrollButton();
 }
 
@@ -1892,7 +1883,7 @@ async function selectSession(sessionId, options = {}) {
       scheduleRender();
     } else {
       // 重复点击当前会话条目时也定位到最新消息
-      scrollChatToBottom({ smooth: true });
+      scrollChatToBottom();
     }
     return;
   }
@@ -1921,8 +1912,8 @@ async function selectSession(sessionId, options = {}) {
     renderTaskArea();
     renderSidebar();
     renderBannerArea();
-    // 点击会话历史切换后，对话内容定位到该会话的最新消息（最底部）
-    scrollChatToBottom({ smooth: true });
+    // 点击会话历史切换后，直接定位到该会话的最新消息（最底部），不做滚动动画
+    scrollChatToBottom();
   } catch (error) {
     showToast(error.message || "会话加载失败", "error");
   }

@@ -9,18 +9,19 @@ import { readFileSync } from "node:fs";
 
 const appSource = readFileSync(new URL("../js/app.js", import.meta.url), "utf8");
 
-test("点击会话历史切换会话后，调用平滑滚动定位到对话底部", () => {
+test("点击会话历史切换会话后，直接调用 scrollChatToBottom 定位到对话底部", () => {
   const start = appSource.indexOf("async function selectSession");
   const end = appSource.indexOf("function refreshTaskDetail");
   assert.ok(start >= 0 && end > start);
   const selectSessionSource = appSource.slice(start, end);
-  assert.ok(selectSessionSource.includes("scrollChatToBottom({ smooth: true })"));
+  assert.ok(selectSessionSource.includes("scrollChatToBottom()"));
+  assert.ok(!selectSessionSource.includes("scrollChatToBottom({ smooth"));
 });
 
-test("scrollChatToBottom 平滑滚动到对话容器最底部", () => {
+test("scrollChatToBottom 直接定位到对话容器最底部，不使用滚动动画", () => {
   const start = appSource.indexOf("function scrollChatToBottom");
   const end = appSource.indexOf("function renderTaskArea");
   const source = appSource.slice(start, end);
-  assert.ok(source.includes("target.scrollTo({ top: target.scrollHeight"));
-  assert.ok(source.includes("smooth"));
+  assert.ok(source.includes("target.scrollTop = target.scrollHeight"));
+  assert.ok(!source.includes("smooth"));
 });

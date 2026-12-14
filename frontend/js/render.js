@@ -795,6 +795,13 @@ export function renderChatThread(messages = [], tasks = {}, ui = {}, options = {
 /** 工作台对话输入框（替代原任务输入卡） */
 export function renderChatComposer({ sending = false, error = "" } = {}) {
   return `
+    <button class="chat-scroll-bottom hidden" id="chatScrollBottomBtn" type="button"
+      data-action="chat-scroll-bottom" aria-label="回到会话底部" title="回到会话底部">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+        <path d="M12 5v13M6.5 13 12 18.5 17.5 13" fill="none" stroke="currentColor"
+          stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
+      </svg>
+    </button>
     <div class="chat-composer">
       <textarea id="chatInput" class="chat-input" maxlength="2000" rows="2"
         placeholder="用自然语言描述你的需求，可带 GitHub 仓库链接，例如：修复 https://github.com/pallets/click 的空输入缺陷"></textarea>

@@ -199,3 +199,12 @@ test("输入框：文本域、计数、发送按钮与发送中禁用态", () =>
   assert.ok(busy.includes("disabled"));
   assert.ok(busy.includes("执行中…"));
 });
+
+test("输入框上方有回到会话底部的圆形箭头按钮（默认隐藏）", () => {
+  const html = renderChatComposer({});
+  assert.ok(html.includes('id="chatScrollBottomBtn"'));
+  assert.ok(html.includes('data-action="chat-scroll-bottom"'));
+  assert.ok(html.includes('aria-label="回到会话底部"'));
+  assert.ok(html.includes("chat-scroll-bottom hidden"));
+  assert.ok(html.includes("<svg"));
+});

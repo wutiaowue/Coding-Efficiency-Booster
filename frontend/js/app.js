@@ -25,7 +25,7 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-33";
+} from "./render.js?v=20261213-34";
 
 const state = {
   sessions: [],
@@ -409,6 +409,7 @@ function renderInput() {
   const host = document.getElementById("inputHost");
   if (!host) return;
   host.innerHTML = renderChatComposer({ sending: state.chat.sending, error: "" });
+  updateChatScrollButton();
 }
 
 /* ---------------- 视图切换与项目展示 ---------------- */
@@ -1647,6 +1648,19 @@ function isNearScrollBottom(target) {
   return target.scrollHeight - target.scrollTop - target.clientHeight < 80;
 }
 
+/** 「回到会话底部」按钮：不在底部时才显示 */
+function updateChatScrollButton() {
+  const button = document.getElementById("chatScrollBottomBtn");
+  if (!button) return;
+  button.classList.toggle("hidden", isNearScrollBottom(getChatScrollTarget()));
+}
+
+function scrollChatToBottom() {
+  const target = getChatScrollTarget();
+  target.scrollTop = target.scrollHeight;
+  updateChatScrollButton();
+}
+
 function renderTaskArea(options = {}) {
   const host = document.getElementById("tasksHost");
   if (!host) return;
@@ -1664,6 +1678,7 @@ function renderTaskArea(options = {}) {
   host.querySelectorAll("[data-log-scroll]").forEach((node) => {
     node.scrollTop = node.scrollHeight;
   });
+  updateChatScrollButton();
 }
 
 /* ---------------- 工作台对话 ---------------- */
@@ -2418,6 +2433,8 @@ function bindEvents() {
       await submitTask();
     } else if (action === "send-chat") {
       await sendChatMessage();
+    } else if (action === "chat-scroll-bottom") {
+      scrollChatToBottom();
     } else if (action === "toggle-task") {
       const taskId = target.dataset.id;
       if (state.expandedTaskIds.has(taskId)) {
@@ -2633,6 +2650,12 @@ function bindEvents() {
   });
 
   window.addEventListener("beforeunload", () => streams.closeAll());
+
+  // 滚动位置变化时同步「回到会话底部」按钮的显隐
+  document.getElementById("mainContent")?.addEventListener("scroll", updateChatScrollButton, {
+    passive: true,
+  });
+  window.addEventListener("scroll", updateChatScrollButton, { passive: true });
 }
 
 /* ---------------- 轮询兜底 ---------------- */

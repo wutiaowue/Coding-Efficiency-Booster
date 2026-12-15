@@ -217,16 +217,17 @@ function normalizeRepoUrl(value) {
 
 function updateConnState() {
   const el = document.getElementById("connState");
+  if (!el) return;
   const states = Object.values(state.streamStates);
   if (states.includes("open")) {
     el.textContent = "实时连接";
-    el.className = "chip chip-stream live";
+    el.className = "chip stream live";
   } else if (states.includes("error") || states.includes("connecting")) {
     el.textContent = "连接中断 / 重连中";
-    el.className = "chip chip-stream dead";
+    el.className = "chip stream dead";
   } else {
     el.textContent = "实时连接待命";
-    el.className = "chip chip-stream";
+    el.className = "chip stream";
   }
 }
 
@@ -3791,6 +3792,7 @@ async function bootstrap() {
   setAiButtonState();
   renderHeader();
   renderSidebar();
+  updateConnState();
   await Promise.allSettled([refreshSystemStatus(), loadSessions(), loadFavorites()]);
   if (!state.currentSessionId && state.sessions.length) {
     await selectSession(state.sessions[0].id);

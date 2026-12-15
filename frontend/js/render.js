@@ -850,6 +850,47 @@ function renderChatText(text) {
   return escapeHtml(String(text || "")).replace(/\n/g, "<br />");
 }
 
+/** 仅允许 http/https 链接，避免 javascript: 等协议注入。 */
+function safeHttpUrl(value) {
+  const raw = String(value || "").trim();
+  if (!/^https?:\/\//i.test(raw)) return "";
+  return raw;
+}
+
+/**
+ * 联网搜索引用来源卡片：展示来源渠道、获取时间与可点击链接列表。
+ * 无来源时返回空串，保证未联网的回答渲染结果不变。
+ */
+function renderChatSources(message) {
+  const sources = Array.isArray(message.sources) ? message.sources : [];
+  if (!sources.length) return "";
+  const search = message.search && typeof message.search === "object" ? message.search : {};
+  const meta = [];
+  if (search.provider) meta.push(escapeHtml(String(search.provider)));
+  if (search.fetched_at) meta.push(`获取时间 ${escapeHtml(formatTime(search.fetched_at, true))}`);
+  const items = sources
+    .map((source, index) => {
+      const url = safeHttpUrl(source?.url);
+      const title = escapeHtml(source?.title || "未命名来源");
+      const published = source?.published
+        ? `<span class="ai-source-date">${escapeHtml(String(source.published))}</span>`
+        : "";
+      const label = `<span class="ai-source-index">[${index + 1}]</span>`;
+      return url
+        ? `<li>${label}<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${title}</a>${published}</li>`
+        : `<li>${label}<span>${title}</span>${published}</li>`;
+    })
+    .join("");
+  return `
+    <div class="ai-sources">
+      <div class="ai-sources-head">
+        <span class="ai-sources-title">引用来源 ${sources.length} 条</span>
+        ${meta.length ? `<span class="ai-sources-meta">${meta.join(" · ")}</span>` : ""}
+      </div>
+      <ol class="ai-sources-list">${items}</ol>
+    </div>`;
+}
+
 function renderChatTaskBubble(message, task, expanded, ui) {
   const taskId = String(message.task_id || "");
   const status = task?.status || message.status || "pending";
@@ -946,6 +987,7 @@ export function renderChatThread(messages = [], tasks = {}, ui = {}, options = {
           <div class="chat-bubble chat-bubble-assistant">
             <div class="chat-bubble-meta"><span class="chat-role">助手</span><span class="chat-task-type">回答</span></div>
             <div class="chat-text ai-md">${renderMarkdown(message.content)}</div>
+            ${renderChatSources(message)}
           </div>
         </div>`);
     }

@@ -11,6 +11,9 @@ os.environ.setdefault("SILICONFLOW_API_KEY", "")
 os.environ.setdefault("DASHSCOPE_API_KEY", "")
 # 测试不调用真实 MinerU 云端解析；需要时在用例中替换 MinerUClient.parse
 os.environ.setdefault("MINERU_TOKEN", "")
+# 测试不调用真实联网搜索；需要时在用例中替换 WebSearchService
+os.environ.setdefault("TAVILY_API_KEY", "")
+os.environ.setdefault("SERPAPI_API_KEY", "")
 # 测试使用独立工作目录，避免启动清理误删正在运行服务的工作副本
 os.environ.setdefault("WORKSPACE_ROOT", tempfile.mkdtemp(prefix="ca-test-workspaces-"))
 

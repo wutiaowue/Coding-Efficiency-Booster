@@ -139,6 +139,19 @@ class AppSettings(BaseSettings):
     attachment_max_sheet_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
     attachment_max_text_chars: int = Field(default=60000, ge=1000, le=200000)
 
+    # 联网搜索：Tavily 主源（自带 answer 摘要与正文），SerpApi 备用源（Google 结果）
+    # 未配置任何 key 时自动跳过联网搜索，回答行为与之前一致
+    tavily_api_key: str = ""
+    tavily_base_url: str = "https://api.tavily.com"
+    serpapi_api_key: str = ""
+    serpapi_base_url: str = "https://serpapi.com"
+    web_search_enabled: bool = True
+    web_search_timeout_sec: int = Field(default=20, ge=5, le=60)
+    web_search_max_results: int = Field(default=5, ge=1, le=10)
+    web_search_cache_ttl_sec: int = Field(default=600, ge=0, le=3600)
+    # 单条结果正文截断，避免上下文过大
+    web_search_snippet_chars: int = Field(default=1200, ge=200, le=4000)
+
     @model_validator(mode="after")
     def checkTimeoutConsistency(self) -> "AppSettings":
         if self.task_timeout_sec < self.container_timeout_sec:

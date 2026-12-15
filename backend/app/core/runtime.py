@@ -23,6 +23,7 @@ from app.services.speech import SpeechService
 from app.services.speech_local import LocalSpeechService
 from app.services.summary_llm import SummaryClient
 from app.services.workbench_chat import WorkbenchChatService
+from app.services.web_search import WebSearchService
 from app.services.workspace import WorkspaceService
 from app.sessions.store import SqliteStore
 
@@ -50,6 +51,7 @@ class Runtime:
     speech: SpeechService
     speechLocal: LocalSpeechService
     attachments: AttachmentService
+    webSearch: WebSearchService
 
 
 def validateStartup(settings: AppSettings) -> None:
@@ -112,7 +114,10 @@ def buildRuntime(settings: AppSettings) -> Runtime:
         dockerService=dockerService,
         llm=llm,
     )
-    workbenchChat = WorkbenchChatService(store=store, taskManager=taskManager, llm=llm)
+    webSearch = WebSearchService(settings)
+    workbenchChat = WorkbenchChatService(
+        store=store, taskManager=taskManager, llm=llm, webSearch=webSearch
+    )
     speech = SpeechService(settings)
     speechLocal = LocalSpeechService(settings)
     attachments = AttachmentService(store=store, settings=settings)
@@ -138,4 +143,5 @@ def buildRuntime(settings: AppSettings) -> Runtime:
         speech=speech,
         speechLocal=speechLocal,
         attachments=attachments,
+        webSearch=webSearch,
     )

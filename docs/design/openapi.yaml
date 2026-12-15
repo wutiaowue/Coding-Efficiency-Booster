@@ -1228,7 +1228,9 @@ paths:
       tags: [AI]
       summary: AI 对话流式回复
       description: |
-        发送用户问题并以 SSE 流式返回回复，事件依次为 start / delta / done / error。
+        发送用户问题并以 SSE 流式返回回复，事件依次为 start / sources / delta / done / error。
+        联网检索命中时在 delta 前推送 sources 事件（provider / fetched_at / query / sources），
+        并在 start.searching 标记 true；未联网或搜索降级时不推送 sources，done.sources 为空数组。
         回复完成后写入本地 SQLite，按仓库只保留最近 100 条消息。
       operationId: streamAiChat
       parameters:
@@ -2320,6 +2322,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AiChatAttachmentMeta"
+        sources:
+          type: array
+          description: 联网搜索引用来源；未联网时为 []
+          items:
+            $ref: "#/components/schemas/WebSearchSource"
         status:
           type: string
           enum: [done, error]
@@ -2875,6 +2882,49 @@ components:
           type: string
           nullable: true
 
+    WebSearchSource:
+      type: object
+      description: 联网搜索引用来源（清洗、去重并按相关性排序后的一条结果）
+      required: [title, url, provider]
+      properties:
+        title:
+          type: string
+        url:
+          type: string
+          description: 仅 http/https
+        snippet:
+          type: string
+          description: 正文摘要，长度受 WEB_SEARCH_SNIPPET_CHARS 限制
+        provider:
+          type: string
+          enum: [tavily, serpapi]
+        published:
+          type: string
+          description: 原始发布时间，可能为空
+        score:
+          type: number
+          description: 相关性得分，仅用于排序参考
+        fetched_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 获取时间；仅 AI 对话消息的 sources 元素携带
+
+    WebSearchMeta:
+      type: object
+      description: 联网搜索元信息；未联网时为 null
+      nullable: true
+      required: [provider, fetched_at, query]
+      properties:
+        provider:
+          type: string
+          enum: [tavily, serpapi]
+        fetched_at:
+          type: string
+          format: date-time
+        query:
+          type: string
+
     ChatMessage:
       type: object
       required: [id, session_id, role, kind, content, created_at]
@@ -2910,6 +2960,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ChatAttachmentMeta"
+        sources:
+          type: array
+          description: 联网搜索引用来源；非问答消息或未联网时为 []
+          items:
+            $ref: "#/components/schemas/WebSearchSource"
+        search:
+          $ref: "#/components/schemas/WebSearchMeta"
         created_at:
           type: string
           format: date-time

@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS ai_messages (
     content TEXT NOT NULL,
     quotes_json TEXT NOT NULL DEFAULT '[]',
     attachments_json TEXT NOT NULL DEFAULT '[]',
+    sources_json TEXT NOT NULL DEFAULT '[]',
     status TEXT NOT NULL DEFAULT 'done',
     error TEXT,
     created_at TEXT NOT NULL
@@ -139,6 +140,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     intent TEXT,
     meta_json TEXT NOT NULL DEFAULT '{}',
     attachments_json TEXT NOT NULL DEFAULT '[]',
+    sources_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
 );
 
@@ -224,6 +226,17 @@ def _ensureColumns(connection: sqlite3.Connection) -> None:
     if "attachments_json" not in chatColumns:
         connection.execute(
             "ALTER TABLE chat_messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'"
+        )
+        connection.commit()
+    # 联网搜索引用来源：问答消息与 AI 对话消息都需持久化，刷新后仍可展示
+    if "sources_json" not in chatColumns:
+        connection.execute(
+            "ALTER TABLE chat_messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'"
+        )
+        connection.commit()
+    if "sources_json" not in messageColumns:
+        connection.execute(
+            "ALTER TABLE ai_messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'"
         )
         connection.commit()
 

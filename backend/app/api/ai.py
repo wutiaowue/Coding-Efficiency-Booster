@@ -10,6 +10,7 @@ import asyncio
 import base64
 import io
 import json
+import logging
 import zipfile
 from collections.abc import AsyncIterator
 from typing import Any
@@ -27,8 +28,12 @@ from app.models.api import (
 from app.models.api_requests import AiChatStreamRequest, AiAttachmentPayload
 from app.services.ai_chat import AiChatError
 from app.services.repo_overview import parseRepoInput
+from app.services.web_search import formatSourcesForPrompt
+from app.services.web_search_trigger import shouldSearch
 
 router = APIRouter(prefix="/api/v1", tags=["AI"])
+
+logger = logging.getLogger(__name__)
 
 # 单条消息携带的附件文本上限（跨附件累计），避免上下文过大
 MAX_ATTACHMENT_TOTAL_CHARS = 60000
@@ -113,7 +118,11 @@ def _validateAttachments(items: list[AiAttachmentPayload]) -> list[dict[str, Any
     return validated
 
 
-def _systemPrompt(repoFullName: str, overview: dict[str, Any] | None) -> str:
+def _systemPrompt(
+    repoFullName: str,
+    overview: dict[str, Any] | None,
+    searchContext: str = "",
+) -> str:
     parts = [
         "你是「编码提效助手」的项目分析助手，使用简体中文回答。",
         f"当前项目：{repoFullName}。",
@@ -126,11 +135,48 @@ def _systemPrompt(repoFullName: str, overview: dict[str, Any] | None) -> str:
         parts.append("项目总结（系统已生成，可作为事实依据）：\n" + summary[:4000])
     else:
         parts.append("该项目尚未加载项目总结，请基于用户提供的信息回答。")
-    parts.append(
-        "要求：只依据项目信息与用户输入回答，不编造仓库中不存在的文件或功能；"
-        "不确定时明确说明；回答简洁，可使用 Markdown。"
-    )
+    if searchContext:
+        parts.append(
+            "以下是通过联网搜索获得的最新信息，涉及实时或最新事实时以此为准，"
+            "并在对应结论后用 [序号] 标注引用来源：\n" + searchContext
+        )
+        parts.append(
+            "要求：优先使用联网搜索结果回答时效性问题；检索结果冲突时说明差异；"
+            "检索结果不足时明确说明「未检索到可靠信息」再补充通用知识；"
+            "不要编造链接、版本号或数据；回答简洁，可使用 Markdown。"
+        )
+    else:
+        parts.append(
+            "要求：只依据项目信息与用户输入回答，不编造仓库中不存在的文件或功能；"
+            "不确定时明确说明；回答简洁，可使用 Markdown。"
+        )
     return "\n\n".join(parts)
+
+
+async def _searchIfNeeded(runtime: Any, text: str) -> Any:
+    """按需联网搜索；未配置、判定不搜索、搜索失败或无结果时返回 None。"""
+    service = getattr(runtime, "webSearch", None)
+    if service is None or not service.enabled:
+        return None
+    try:
+        need, query, reason = await shouldSearch(
+            runtime.llm, text, enabled=service.enabled
+        )
+    except Exception:  # noqa: BLE001 - 判定异常不阻断对话
+        logger.warning("联网搜索判定异常，跳过联网")
+        return None
+    if not need:
+        logger.info("本次不联网：%s", reason)
+        return None
+    try:
+        result = await service.search(query)
+    except Exception:  # noqa: BLE001 - 搜索异常降级
+        logger.warning("联网搜索失败，降级为纯模型回答")
+        return None
+    if result.degraded:
+        logger.info("联网搜索降级：%s", result.reason)
+        return None
+    return result
 
 
 def _contextMessages(
@@ -292,6 +338,9 @@ async def streamAiChat(payload: AiChatStreamRequest, request: Request) -> Stream
         attachments=attachments,
     )
     overview = await asyncio.to_thread(runtime.store.getProjectSummaryBySlug, slug)
+    # 联网搜索：先判定再检索；未配置、失败或无结果时静默降级为纯模型回答
+    search = await _searchIfNeeded(runtime, payload.content)
+    searchContext = formatSourcesForPrompt(search) if search is not None else ""
     history = await asyncio.to_thread(
         runtime.store.listConversationMessages,
         conversationId,
@@ -299,7 +348,7 @@ async def streamAiChat(payload: AiChatStreamRequest, request: Request) -> Stream
     )
     context = _contextMessages(
         history,
-        _systemPrompt(fullName, overview),
+        _systemPrompt(fullName, overview, searchContext),
         settings.ai_chat_max_attachment_chars,
     )
 
@@ -313,8 +362,20 @@ async def streamAiChat(payload: AiChatStreamRequest, request: Request) -> Stream
                 "title": conversation["title"],
                 "model": runtime.aiChat.model,
                 "at": userMessage["created_at"],
+                "searching": search is not None,
             },
         )
+        # 先推送引用来源，前端可在正文流式输出时提前渲染来源卡片
+        if search is not None and search.hasContent:
+            yield _sse(
+                "sources",
+                {
+                    "provider": search.provider,
+                    "fetched_at": search.fetchedAt,
+                    "query": search.query,
+                    "sources": [item.toDict() for item in search.sources],
+                },
+            )
         try:
             async for delta in runtime.aiChat.streamReply(context):
                 chunks.append(delta)
@@ -353,12 +414,19 @@ async def streamAiChat(payload: AiChatStreamRequest, request: Request) -> Stream
             )
             yield _sse("error", {"code": "AI_CHAT_EMPTY", "message": message})
             return
+        sourcesMeta = (
+            # 每条来源附带获取时间：历史消息只存 sources，靠它还原来源卡片头部
+            [{**item.toDict(), "fetched_at": search.fetchedAt} for item in search.sources]
+            if search is not None and search.hasContent
+            else []
+        )
         saved = await asyncio.to_thread(
             runtime.store.appendAiMessage,
             conversationId,
             "assistant",
             content,
             status="done",
+            sources=sourcesMeta,
         )
         await asyncio.to_thread(
             runtime.store.trimConversationMessages,
@@ -372,6 +440,7 @@ async def streamAiChat(payload: AiChatStreamRequest, request: Request) -> Stream
                 "conversation_id": conversationId,
                 "content": content,
                 "created_at": saved["created_at"],
+                "sources": sourcesMeta,
             },
         )
 

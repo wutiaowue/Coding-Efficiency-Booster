@@ -434,6 +434,7 @@ class AiChatMessage(BaseModel):
     content: str
     quotes: list[str] = Field(default_factory=list)
     attachments: list[AiChatAttachmentMeta] = Field(default_factory=list)
+    sources: list[dict[str, Any]] = Field(default_factory=list)
     status: str = "done"
     error: str | None = None
     created_at: str
@@ -510,6 +511,10 @@ class ChatMessage(BaseModel):
     status: str | None = None
     task_type: str | None = None
     attachments: list[ChatAttachmentMeta] = Field(default_factory=list)
+    # 联网搜索引用来源：仅问答消息可能非空
+    sources: list[dict[str, Any]] = Field(default_factory=list)
+    # 联网搜索元信息（provider / fetched_at / query），未联网时为 null
+    search: dict[str, Any] | None = None
     created_at: str
 
 

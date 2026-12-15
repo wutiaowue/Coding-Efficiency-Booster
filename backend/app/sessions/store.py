@@ -876,6 +876,10 @@ class SqliteStore:
         taskType = None
         if isinstance(taskCard, dict):
             taskType = "read_only" if taskCard.get("read_only") else "code_change"
+        meta = _load(row["meta_json"], {}) or {}
+        sources = _load(row["sources_json"], []) or []
+        # 联网搜索元信息（来源渠道 / 获取时间 / 查询词），仅问答消息可能非空
+        search = meta.get("search") if isinstance(meta, dict) else None
         return {
             "id": row["id"],
             "session_id": row["session_id"],
@@ -890,6 +894,8 @@ class SqliteStore:
                 _chatAttachmentMeta(item)
                 for item in (_load(row["attachments_json"], []) or [])
             ],
+            "sources": sources if isinstance(sources, list) else [],
+            "search": search if isinstance(search, dict) else None,
             "created_at": row["created_at"],
         }
 
@@ -898,7 +904,7 @@ class SqliteStore:
         rows = self._rows(
             """
             SELECT m.id, m.session_id, m.role, m.kind, m.content, m.task_id, m.intent,
-                   m.meta_json, m.attachments_json, m.created_at,
+                   m.meta_json, m.attachments_json, m.sources_json, m.created_at,
                    t.status AS task_status,
                    t.task_card_json AS task_card_json
               FROM chat_messages m
@@ -921,14 +927,16 @@ class SqliteStore:
         intent: str | None = None,
         meta: dict[str, Any] | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        sources: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         messageId = newId("msg")
         now = utcNowIso()
         with self._lock:
             self._db.execute(
                 "INSERT INTO chat_messages"
-                " (id, session_id, role, kind, content, task_id, intent, meta_json, attachments_json, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " (id, session_id, role, kind, content, task_id, intent, meta_json,"
+                "  attachments_json, sources_json, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     messageId,
                     sessionId,
@@ -939,6 +947,7 @@ class SqliteStore:
                     intent,
                     _dump(meta or {}) or "{}",
                     _dump(attachments or []) or "[]",
+                    _dump(sources or []) or "[]",
                     now,
                 ),
             )
@@ -954,6 +963,8 @@ class SqliteStore:
             "status": None,
             "task_type": None,
             "attachments": [_chatAttachmentMeta(item) for item in (attachments or [])],
+            "sources": list(sources or []),
+            "search": (meta or {}).get("search"),
             "created_at": now,
         }
 
@@ -1149,6 +1160,7 @@ class SqliteStore:
         *,
         quotes: list[str] | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        sources: list[dict[str, Any]] | None = None,
         status: str = "done",
         error: str | None = None,
     ) -> dict[str, Any]:
@@ -1161,8 +1173,8 @@ class SqliteStore:
         with self._lock:
             self._db.execute(
                 "INSERT INTO ai_messages (id, conversation_id, repo_slug, repo_full_name, role,"
-                " content, quotes_json, attachments_json, status, error, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " content, quotes_json, attachments_json, sources_json, status, error, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     messageId,
                     conversationId,
@@ -1172,6 +1184,7 @@ class SqliteStore:
                     content,
                     _dump(quotes or []) or "[]",
                     _dump(attachments or []) or "[]",
+                    _dump(sources or []) or "[]",
                     status,
                     error,
                     now,
@@ -1189,6 +1202,7 @@ class SqliteStore:
             "content": content,
             "quotes": list(quotes or []),
             "attachments": list(attachments or []),
+            "sources": list(sources or []),
             "status": status,
             "error": error,
             "created_at": now,
@@ -1388,12 +1402,14 @@ class SqliteStore:
     def _toAiMessage(row: sqlite3.Row) -> dict[str, Any]:
         quotes = _load(row["quotes_json"], []) or []
         attachments = _load(row["attachments_json"], []) or []
+        sources = _load(row["sources_json"], []) or []
         return {
             "id": row["id"],
             "role": row["role"],
             "content": row["content"],
             "quotes": quotes if isinstance(quotes, list) else [],
             "attachments": attachments if isinstance(attachments, list) else [],
+            "sources": sources if isinstance(sources, list) else [],
             "status": row["status"],
             "error": row["error"],
             "created_at": row["created_at"],

@@ -11,6 +11,12 @@ from typing import Any
 from app.core.errors import ApiError, validationError
 from app.services.llm import LlmClient, LlmError
 from app.services.repo_overview import parseRepoInput
+from app.services.web_search import (
+    WebSearchService,
+    formatSourcesAppendix,
+    formatSourcesForPrompt,
+)
+from app.services.web_search_trigger import shouldSearch
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +48,16 @@ ANSWER_SYSTEM_PROMPT = (
     "你是工作台的对话助手。下面给你本次会话的任务上下文（任务需求、状态、任务卡、审查结论等）。"
     "请基于这些上下文回答用户的追问：使用简体中文，简洁准确，可引用具体文件与结论；"
     "上下文没有的信息要明确说明，不要编造。只输出回答正文，不要重复问题。"
+)
+
+# 带联网结果时的系统提示：强调优先使用检索事实、标注序号引用、区分时效性
+SEARCH_ANSWER_SYSTEM_PROMPT = (
+    "你是工作台的对话助手，可同时使用会话任务上下文与联网搜索结果。"
+    "回答要求：使用简体中文，简洁准确；"
+    "涉及实时或最新信息时，必须以「联网搜索结果」为准，并在对应结论后用 [序号] 标注引用来源；"
+    "检索结果之间冲突时说明差异，不要武断采信单一来源；"
+    "检索结果不足以回答时，明确说明「未检索到可靠信息」，再补充通用知识并标注为模型知识；"
+    "不要编造链接、版本号或数据。只输出回答正文，不要重复问题。"
 )
 
 SESSION_TITLE_SYSTEM_PROMPT = (
@@ -77,10 +93,17 @@ def extractRepoFromText(text: str) -> tuple[str | None, str]:
 class WorkbenchChatService:
     """工作台对话：消息存储 + 任务路由 + LLM 意图分类与问答。"""
 
-    def __init__(self, store: Any, taskManager: Any, llm: LlmClient) -> None:
+    def __init__(
+        self,
+        store: Any,
+        taskManager: Any,
+        llm: LlmClient,
+        webSearch: WebSearchService | None = None,
+    ) -> None:
         self._store = store
         self._taskManager = taskManager
         self._llm = llm
+        self._webSearch = webSearch
 
     # ---------- 读 ----------
 
@@ -289,8 +312,10 @@ class WorkbenchChatService:
             attachments=attachments,
         )
         lastTaskId = session.task_ids[0] if session.task_ids else None
+        # 联网搜索：判定 → 检索 → 融合。任何环节失败都静默降级，不影响正常回答
+        search = await self._searchIfNeeded(text)
         try:
-            answer = await self._answer(sessionId, history, text)
+            answer = await self._answer(sessionId, history, text, search=search)
         except LlmError as exc:
             raise ApiError(
                 503,
@@ -298,6 +323,16 @@ class WorkbenchChatService:
                 "助手回答生成失败，请稍后重试",
                 {"detail": str(exc)[:200]},
             ) from exc
+        meta: dict[str, Any] = {}
+        sources: list[dict[str, Any]] = []
+        if search is not None and search.hasContent:
+            answer = f"{answer.rstrip()}\n{formatSourcesAppendix(search)}"
+            sources = [item.toDict() for item in search.sources]
+            meta["search"] = {
+                "provider": search.provider,
+                "fetched_at": search.fetchedAt,
+                "query": search.query,
+            }
         assistantMsg = self._store.addChatMessage(
             sessionId,
             "assistant",
@@ -305,6 +340,8 @@ class WorkbenchChatService:
             answer,
             taskId=lastTaskId,
             intent="question",
+            meta=meta or None,
+            sources=sources or None,
         )
         messages = {item["id"]: item for item in self._store.listChatMessages(sessionId)}
         return {
@@ -313,6 +350,30 @@ class WorkbenchChatService:
             "intent": "question",
             "task_id": lastTaskId,
         }
+
+    async def _searchIfNeeded(self, text: str) -> Any:
+        """按需联网搜索；未配置或判定不搜索时返回 None。"""
+        if self._webSearch is None or not self._webSearch.enabled:
+            return None
+        try:
+            need, query, reason = await shouldSearch(
+                self._llm, text, enabled=self._webSearch.enabled
+            )
+        except Exception:  # noqa: BLE001 - 判定异常不应阻断问答
+            logger.warning("联网搜索判定异常，跳过联网")
+            return None
+        if not need:
+            logger.info("本次不联网：%s", reason)
+            return None
+        try:
+            result = await self._webSearch.search(query)
+        except Exception:  # noqa: BLE001 - 搜索异常降级为不联网
+            logger.warning("联网搜索失败，降级为纯模型回答")
+            return None
+        if result.degraded:
+            logger.info("联网搜索降级：%s", result.reason)
+            return None
+        return result
 
     # ---------- 路由与上下文 ----------
 
@@ -368,13 +429,26 @@ class WorkbenchChatService:
         }
 
     async def _answer(
-        self, sessionId: str, history: list[dict[str, Any]], text: str
+        self,
+        sessionId: str,
+        history: list[dict[str, Any]],
+        text: str,
+        *,
+        search: Any = None,
     ) -> str:
         transcript = "\n".join(
             f'{item["role"]}: {str(item.get("content") or "")[:300]}'
             for item in history[-HISTORY_WINDOW:]
         )
         context = self._taskContext(sessionId)
+        if search is not None and search.hasContent:
+            prompt = (
+                f"任务上下文：\n{context}\n\n最近对话：\n{transcript}\n\n"
+                f"{formatSourcesForPrompt(search)}\n\n用户追问：{text}"
+            )
+            return await self._llm.completeText(
+                SEARCH_ANSWER_SYSTEM_PROMPT, prompt, maxTokens=1600, temperature=0.2
+            )
         prompt = (
             f"任务上下文：\n{context}\n\n最近对话：\n{transcript}\n\n"
             f"用户追问：{text}"

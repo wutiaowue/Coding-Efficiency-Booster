@@ -1988,6 +1988,81 @@ body.ai-panel-resizing * {
   cursor: pointer;
 }
 .ai-retry:hover { border-color: var(--accent); color: var(--accent); }
+/* 联网搜索：检索中提示与引用来源卡片（问 AI 面板与工作台对话共用） */
+.ai-search-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 3px 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 10.5px;
+}
+.ai-search-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: aiSearchPulse 1.1s ease-in-out infinite;
+}
+@keyframes aiSearchPulse {
+  0%, 100% { opacity: 0.25; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+.ai-sources {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+}
+.ai-sources-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.ai-sources-title { font-size: 11px; font-weight: 650; color: var(--muted); }
+.ai-sources-meta {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+.ai-sources-list {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ai-sources-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+.ai-sources-list a { color: var(--accent); text-decoration: none; }
+.ai-sources-list a:hover { text-decoration: underline; }
+.ai-source-index {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+.ai-source-date {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
 .ai-typing { display: inline-flex; gap: 3px; align-items: center; }
 .ai-typing i {
   width: 4px;

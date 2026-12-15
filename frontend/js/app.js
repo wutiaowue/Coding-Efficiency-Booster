@@ -27,7 +27,7 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261215-46";
+} from "./render.js?v=20261215-47";
 
 const state = {
   sessions: [],
@@ -1250,6 +1250,10 @@ function normalizeAiMessage(message) {
     content: String(message.content || ""),
     quotes: Array.isArray(message.quotes) ? message.quotes : [],
     attachments: Array.isArray(message.attachments) ? message.attachments : [],
+    // 历史消息同样保留引用来源，刷新后仍可展示来源卡片
+    sources: Array.isArray(message.sources) ? message.sources : [],
+    searchMeta: null,
+    searching: false,
     status: message.status || "done",
     error: message.error || null,
     created_at: message.created_at || "",
@@ -1328,15 +1332,65 @@ function renderAiMessage(message) {
     message.role === "assistant" && message.status === "error"
       ? '<button class="ai-retry" type="button" data-action="ai-retry">重试</button>'
       : "";
+  const searchBlock =
+    message.role === "assistant" ? renderAiSearchBlock(message) : "";
   return `
     <div class="ai-msg ${message.role}">
       ${quotes}
       ${files ? `<div class="ai-files">${files}</div>` : ""}
       <div class="${bubbleClass}">${renderedBody}${typing}</div>
       ${errorLine}
+      ${searchBlock}
       <div class="ai-msg-meta">${meta.join(" · ")}</div>
       ${retry}
     </div>`;
+}
+
+/** 联网搜索状态与引用来源：检索中显示提示，完成后展示可点击来源列表。 */
+function renderAiSearchBlock(message) {
+  if (message.searching) {
+    return `<div class="ai-search-state"><span class="ai-search-dot"></span>正在联网检索最新信息…</div>`;
+  }
+  const sources = Array.isArray(message.sources) ? message.sources : [];
+  if (!sources.length) return "";
+  // 实时流式回复用 searchMeta；从历史还原时只有每条来源自带的 fetched_at
+  const fetchedAtValue =
+    message.searchMeta?.fetchedAt || sources.find((item) => item?.fetched_at)?.fetched_at || "";
+  const fetchedAt = fetchedAtValue
+    ? `获取时间 ${escapeHtml(formatTime(fetchedAtValue, true))}`
+    : "";
+  const providerValue =
+    message.searchMeta?.provider || sources.find((item) => item?.provider)?.provider || "";
+  const provider = providerValue ? escapeHtml(providerValue) : "";
+  const head = [provider, fetchedAt].filter(Boolean).join(" · ");
+  const items = sources
+    .map((source, index) => {
+      const url = safeHttpUrl(source.url);
+      const title = escapeHtml(source.title || "未命名来源");
+      const published = source.published
+        ? `<span class="ai-source-date">${escapeHtml(source.published)}</span>`
+        : "";
+      const label = `<span class="ai-source-index">[${index + 1}]</span>`;
+      return url
+        ? `<li>${label}<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${title}</a>${published}</li>`
+        : `<li>${label}<span>${title}</span>${published}</li>`;
+    })
+    .join("");
+  return `
+    <div class="ai-sources">
+      <div class="ai-sources-head">
+        <span class="ai-sources-title">引用来源 ${sources.length} 条</span>
+        ${head ? `<span class="ai-sources-meta">${head}</span>` : ""}
+      </div>
+      <ol class="ai-sources-list">${items}</ol>
+    </div>`;
+}
+
+/** 仅允许 http/https 链接，避免 javascript: 等协议注入。 */
+function safeHttpUrl(value) {
+  const raw = String(value || "").trim();
+  if (!/^https?:\/\//i.test(raw)) return "";
+  return raw;
 }
 
 function scheduleAiRender() {
@@ -1435,6 +1489,9 @@ async function sendAiPayload(payload, display) {
     content: "",
     quotes: [],
     attachments: [],
+    sources: [],
+    searchMeta: null,
+    searching: false,
     status: "streaming",
     error: null,
     created_at: now,
@@ -1460,19 +1517,35 @@ async function sendAiPayload(payload, display) {
           }
           if (data.title) ai.conversationTitle = data.title;
           if (data.model) ai.model = data.model;
+          // 后端已判定需要联网：先展示检索中状态，等 sources 事件回填来源
+          assistantMessage.searching = Boolean(data.searching);
           updateAiRepoLabel();
+        } else if (type === "sources") {
+          assistantMessage.sources = Array.isArray(data.sources) ? data.sources : [];
+          assistantMessage.searchMeta = {
+            provider: data.provider || "",
+            fetchedAt: data.fetched_at || "",
+            query: data.query || "",
+          };
+          assistantMessage.searching = false;
+          scheduleAiRender();
         } else if (type === "delta") {
           assistantMessage.content += data.text || "";
           scheduleAiRender();
         } else if (type === "done") {
           assistantMessage.id = data.message_id || assistantMessage.id;
           assistantMessage.content = data.content ?? assistantMessage.content;
+          if (Array.isArray(data.sources) && data.sources.length) {
+            assistantMessage.sources = data.sources;
+          }
+          assistantMessage.searching = false;
           assistantMessage.status = "done";
           assistantMessage.streaming = false;
           assistantMessage.created_at = data.created_at || assistantMessage.created_at;
         } else if (type === "error") {
           assistantMessage.status = "error";
           assistantMessage.streaming = false;
+          assistantMessage.searching = false;
           assistantMessage.error = data.message || "AI 回复失败";
         }
       },

@@ -1,4 +1,4 @@
-﻿import { api, ApiError, streamAiChat } from "./api.js?v=20261213-33";
+﻿import { api, ApiError, streamAiChat } from "./api.js?v=20261213-35";
 import { initTheme } from "./theme.js?v=20261213-21";
 import { TaskStreamManager } from "./stream.js?v=20261213-21";
 import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-21";
@@ -27,7 +27,7 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-42";
+} from "./render.js?v=20261213-44";
 
 const state = {
   sessions: [],
@@ -94,6 +94,12 @@ const state = {
     loading: false,
     error: "",
     sending: false,
+    attachments: [],
+    voice: {
+      supported: false,
+      listening: false,
+      error: "",
+    },
   },
   recommendPreview: {
     seq: 0,
@@ -131,6 +137,8 @@ let renameSessionId = null;
 let renameKind = "session";
 let projectCard = null;
 let recommendPreviewCard = null;
+let chatRecognition = null;
+let chatRecognitionTimer = null;
 const refreshTimers = new Map();
 
 const streams = new TaskStreamManager({
@@ -423,6 +431,9 @@ function renderInput() {
   const host = document.getElementById("inputHost");
   if (!host) return;
   host.innerHTML = renderChatComposer({ sending: state.chat.sending, error: "" });
+  state.chat.voice.supported = chatVoiceSupported();
+  updateChatVoiceButton();
+  renderChatAttachments();
   updateChatScrollButton();
 }
 
@@ -1846,6 +1857,341 @@ function renderTaskArea(options = {}) {
 
 /* ---------------- 工作台对话 ---------------- */
 
+const CHAT_TEXT_EXTENSIONS = new Set(
+  "txt md markdown json csv yaml yml log xml html py js ts jsx tsx vue java go rs c cpp h cs php rb kt swift sh sql ini toml cfg".split(
+    " ",
+  ),
+);
+const CHAT_IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
+const CHAT_MAX_FILES = 5;
+const CHAT_MAX_TEXT_BYTES = 2 * 1024 * 1024;
+const CHAT_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const CHAT_MAX_DOCX_BYTES = 5 * 1024 * 1024;
+const CHAT_TEXT_LIMIT = 20000;
+
+function chatAttachmentPayload(file) {
+  return {
+    name: file.name,
+    kind: file.kind,
+    size: file.size,
+    ...(file.kind === "text" ? { text: file.text } : {}),
+    ...(file.kind === "image" ? { data_url: file.dataUrl } : {}),
+    ...(file.kind === "document" ? { file_base64: file.fileBase64 } : {}),
+  };
+}
+
+async function addChatFiles(fileList) {
+  for (const file of Array.from(fileList || [])) {
+    if (state.chat.attachments.length >= CHAT_MAX_FILES) {
+      showToast(`单次最多上传 ${CHAT_MAX_FILES} 个附件`, "error");
+      break;
+    }
+    const ext = fileExtension(file.name);
+    try {
+      if (CHAT_IMAGE_EXTENSIONS.has(ext)) {
+        if (file.size > CHAT_MAX_IMAGE_BYTES) {
+          showToast(`图片「${file.name}」超过 5MB`, "error");
+          continue;
+        }
+        const entry = {
+          id: `att_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`,
+          name: file.name,
+          kind: "image",
+          size: file.size,
+          progress: 0,
+          status: "reading",
+          reader: null,
+          dataUrl: "",
+        };
+        state.chat.attachments.push(entry);
+        renderChatAttachments();
+        const dataUrl = await readFileAsDataUrlWithProgress(file, entry);
+        entry.dataUrl = dataUrl;
+        entry.status = "done";
+        entry.reader = null;
+      } else if (CHAT_TEXT_EXTENSIONS.has(ext)) {
+        if (file.size > CHAT_MAX_TEXT_BYTES) {
+          showToast(`文件「${file.name}」超过 2MB`, "error");
+          continue;
+        }
+        const entry = {
+          id: `att_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`,
+          name: file.name,
+          kind: "text",
+          size: file.size,
+          progress: 0,
+          status: "reading",
+          reader: null,
+          text: "",
+        };
+        state.chat.attachments.push(entry);
+        renderChatAttachments();
+        const text = (await readFileAsTextWithProgress(file, entry)).slice(0, CHAT_TEXT_LIMIT);
+        if (!text.trim()) {
+          state.chat.attachments = state.chat.attachments.filter((item) => item.id !== entry.id);
+          showToast(`文件「${file.name}」没有可读取的文本`, "error");
+          renderChatAttachments();
+          continue;
+        }
+        entry.text = text;
+        entry.status = "done";
+        entry.reader = null;
+      } else if (ext === "docx") {
+        if (file.size > CHAT_MAX_DOCX_BYTES) {
+          showToast(`文档「${file.name}」超过 5MB`, "error");
+          continue;
+        }
+        const entry = {
+          id: `att_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`,
+          name: file.name,
+          kind: "document",
+          size: file.size,
+          progress: 0,
+          status: "reading",
+          reader: null,
+          fileBase64: "",
+        };
+        state.chat.attachments.push(entry);
+        renderChatAttachments();
+        const fileBase64 = await readFileAsBase64WithProgress(file, entry);
+        entry.fileBase64 = fileBase64;
+        entry.status = "done";
+        entry.reader = null;
+      } else {
+        showToast(`「${file.name}」类型不支持，请上传文本、代码、图片或 .docx`, "error");
+        continue;
+      }
+    } catch (error) {
+      if (error?.name === "AbortError") continue;
+      state.chat.attachments = state.chat.attachments.filter((item) => item.name !== file.name || item.status !== "reading");
+      showToast(error.message || `「${file.name}」读取失败`, "error");
+    }
+    renderChatAttachments();
+  }
+}
+
+function readFileAsTextWithProgress(file, entry) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    entry.reader = reader;
+    reader.onprogress = (event) => {
+      if (event.lengthComputable) entry.progress = Math.round((event.loaded / event.total) * 100);
+      renderChatAttachments();
+    };
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("文件读取失败"));
+    reader.onabort = () => reject(Object.assign(new Error("已取消"), { name: "AbortError" }));
+    reader.readAsText(file);
+  });
+}
+
+function readFileAsDataUrlWithProgress(file, entry) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    entry.reader = reader;
+    reader.onprogress = (event) => {
+      if (event.lengthComputable) entry.progress = Math.round((event.loaded / event.total) * 100);
+      renderChatAttachments();
+    };
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("图片读取失败"));
+    reader.onabort = () => reject(Object.assign(new Error("已取消"), { name: "AbortError" }));
+    reader.readAsDataURL(file);
+  });
+}
+
+function readFileAsBase64WithProgress(file, entry) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    entry.reader = reader;
+    reader.onprogress = (event) => {
+      if (event.lengthComputable) entry.progress = Math.round((event.loaded / event.total) * 100);
+      renderChatAttachments();
+    };
+    reader.onload = () => {
+      const bytes = new Uint8Array(reader.result);
+      let binary = "";
+      const chunk = 0x8000;
+      for (let index = 0; index < bytes.length; index += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(index, index + chunk));
+      }
+      resolve(btoa(binary));
+    };
+    reader.onerror = () => reject(new Error("文档读取失败"));
+    reader.onabort = () => reject(Object.assign(new Error("已取消"), { name: "AbortError" }));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function removeChatFile(fileId) {
+  const target = state.chat.attachments.find((item) => item.id === fileId);
+  if (target?.reader && target.status === "reading") target.reader.abort();
+  state.chat.attachments = state.chat.attachments.filter((item) => item.id !== fileId);
+  renderChatAttachments();
+}
+
+function renderChatAttachments() {
+  const host = document.getElementById("chatFiles");
+  if (!host) return;
+  const files = state.chat.attachments;
+  host.classList.toggle("hidden", !files.length);
+  host.innerHTML = files
+    .map((file) => {
+      const isReading = file.status === "reading";
+      const progress = isReading
+        ? `<span class="chat-file-progress"><span style="width:${file.progress}%"></span></span>`
+        : "";
+      const preview =
+        file.kind === "image" && file.dataUrl
+          ? `<img class="chat-file-thumb" src="${escapeHtml(file.dataUrl)}" alt="" />`
+          : `<span class="chat-file-icon" aria-hidden="true">${file.kind === "document" ? "DOC" : "TXT"}</span>`;
+      return `
+        <span class="chat-file-chip ${isReading ? "is-reading" : ""}">
+          ${preview}
+          <span class="chat-file-name">${escapeHtml(file.name)}</span>
+          ${progress}
+          <button class="chat-file-remove" type="button" data-action="remove-chat-file" data-id="${escapeHtml(file.id)}" aria-label="删除附件">×</button>
+        </span>`;
+    })
+    .join("");
+}
+
+/* ---------------- 工作台语音输入 ---------------- */
+
+function chatVoiceSupported() {
+  return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+}
+
+function updateChatVoiceButton() {
+  const button = document.getElementById("chatVoiceBtn");
+  const label = button?.querySelector(".chat-voice-label");
+  if (!button) return;
+  const voice = state.chat.voice;
+  if (!voice.supported) {
+    button.disabled = true;
+    button.title = "当前浏览器不支持语音识别";
+    if (label) label.textContent = "语音";
+    return;
+  }
+  button.disabled = false;
+  button.classList.toggle("is-listening", voice.listening);
+  button.title = voice.listening ? "停止语音输入" : "语音输入";
+  if (label) label.textContent = voice.listening ? "录音中…" : "语音";
+}
+
+function applyChatVoiceInterim(text) {
+  const input = document.getElementById("chatInput");
+  if (!input) return;
+  const base = state.chat.voice.baseText || "";
+  input.value = `${base}${base && text ? " " : ""}${text}`.slice(0, 2000);
+}
+
+function stopChatVoice({ showHint = true } = {}) {
+  const voice = state.chat.voice;
+  if (chatRecognitionTimer) {
+    clearTimeout(chatRecognitionTimer);
+    chatRecognitionTimer = null;
+  }
+  if (chatRecognition) {
+    try {
+      chatRecognition.onend = null;
+      chatRecognition.onerror = null;
+      chatRecognition.onresult = null;
+      chatRecognition.stop();
+    } catch (error) {
+      /* 已停止时忽略 */
+    }
+  }
+  chatRecognition = null;
+  voice.listening = false;
+  voice.error = "";
+  updateChatVoiceButton();
+  if (showHint) showToast("语音输入已结束", "ok");
+}
+
+async function toggleChatVoice() {
+  const voice = state.chat.voice;
+  if (!voice.supported) {
+    showToast("当前浏览器不支持语音识别，请使用 Chrome 或 Edge", "error");
+    return;
+  }
+  if (voice.listening) {
+    stopChatVoice();
+    return;
+  }
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const recognition = new Recognition();
+  recognition.lang = "zh-CN";
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  chatRecognition = recognition;
+  const input = document.getElementById("chatInput");
+  voice.baseText = (input?.value || "").trim();
+
+  recognition.onstart = () => {
+    voice.listening = true;
+    voice.error = "";
+    updateChatVoiceButton();
+    chatRecognitionTimer = setTimeout(() => {
+      stopChatVoice({ showHint: false });
+      showToast("语音识别超时，请重试", "error");
+    }, 10000);
+  };
+  recognition.onresult = (event) => {
+    if (chatRecognitionTimer) {
+      clearTimeout(chatRecognitionTimer);
+      chatRecognitionTimer = setTimeout(() => {
+        stopChatVoice({ showHint: false });
+        showToast("语音识别超时，请重试", "error");
+      }, 10000);
+    }
+    let interim = "";
+    let finalText = "";
+    for (let index = event.resultIndex; index < event.results.length; index += 1) {
+      const result = event.results[index];
+      if (result.isFinal) finalText += result[0].transcript;
+      else interim += result[0].transcript;
+    }
+    if (finalText) {
+      const base = voice.baseText || "";
+      voice.baseText = `${base}${base && finalText ? " " : ""}${finalText}`.trim();
+      voice.finalText = voice.baseText;
+      applyChatVoiceInterim("");
+    }
+    if (interim) {
+      applyChatVoiceInterim(interim);
+    }
+  };
+  recognition.onend = () => {
+    voice.listening = false;
+    updateChatVoiceButton();
+    if (chatRecognitionTimer) {
+      clearTimeout(chatRecognitionTimer);
+      chatRecognitionTimer = null;
+    }
+    chatRecognition = null;
+  };
+  recognition.onerror = (event) => {
+    const messages = {
+      "not-allowed": "麦克风权限被拒绝，请在浏览器设置中允许",
+      "service-not-allowed": "语音识别服务不可用，请检查浏览器设置",
+      "no-speech": "未检测到语音，请重试",
+      network: "语音识别网络异常，请重试",
+      "audio-capture": "未找到麦克风设备",
+      aborted: "",
+    };
+    const message = messages[event.error] ?? "语音识别失败，请重试";
+    stopChatVoice({ showHint: false });
+    if (message) showToast(message, "error");
+  };
+  try {
+    recognition.start();
+  } catch (error) {
+    stopChatVoice({ showHint: false });
+    showToast("语音识别启动失败，请重试", "error");
+  }
+}
+
 async function loadChatMessages(sessionId) {
   const seq = ++chatRequestSeq;
   state.chat.loading = true;
@@ -1909,9 +2255,14 @@ async function sendChatMessage() {
     state.chat.sending = true;
     setChatBusy(true);
     renderTaskArea();
-    const payload = await api.sendSessionMessage(sessionId, content);
+    const attachments = state.chat.attachments
+      .filter((item) => item.status === "done")
+      .map((item) => chatAttachmentPayload(item));
+    const payload = await api.sendSessionMessage(sessionId, content, attachments);
     const data = payload.data || {};
     if (input) input.value = "";
+    state.chat.attachments = [];
+    renderChatAttachments();
     const counter = document.getElementById("chatCharCount");
     if (counter) counter.textContent = "0 / 2000";
     await loadChatMessages(sessionId);
@@ -2789,6 +3140,15 @@ function bindEvents() {
       await sendChatMessage();
     } else if (action === "chat-scroll-bottom") {
       scrollChatToBottom();
+    } else if (action === "toggle-chat-voice") {
+      event.stopPropagation();
+      await toggleChatVoice();
+    } else if (action === "chat-attach") {
+      event.stopPropagation();
+      document.getElementById("chatFileInput")?.click();
+    } else if (action === "remove-chat-file") {
+      event.stopPropagation();
+      removeChatFile(target.dataset.id);
     } else if (action === "toggle-task") {
       const taskId = target.dataset.id;
       if (state.expandedTaskIds.has(taskId)) {
@@ -2929,6 +3289,37 @@ function bindEvents() {
     } else if (event.target.id === "projectRepoInput") {
       // 仅输入地址不发起请求，由「生成总结」按钮决定
       setProjectError("");
+    }
+  });
+
+  document.addEventListener("change", async (event) => {
+    if (event.target.id === "chatFileInput") {
+      const input = event.target;
+      await addChatFiles(input.files);
+      input.value = "";
+    }
+  });
+
+  document.addEventListener("dragover", (event) => {
+    if (!event.target.closest?.("#chatComposer")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    document.getElementById("chatComposer")?.classList.add("is-dragging");
+  });
+
+  document.addEventListener("dragleave", (event) => {
+    if (event.target.closest?.("#chatComposer") && !event.relatedTarget?.closest?.("#chatComposer")) {
+      document.getElementById("chatComposer")?.classList.remove("is-dragging");
+    }
+  });
+
+  document.addEventListener("drop", async (event) => {
+    const composer = event.target.closest?.("#chatComposer");
+    if (!composer) return;
+    event.preventDefault();
+    composer.classList.remove("is-dragging");
+    if (event.dataTransfer?.files?.length) {
+      await addChatFiles(event.dataTransfer.files);
     }
   });
 

@@ -64,6 +64,20 @@ def _load(raw: str | None, default: Any = None) -> Any:
         return default
 
 
+def _chatAttachmentMeta(item: Any) -> dict[str, Any]:
+    """响应只保留展示所需字段；图片附件保留 data_url 供气泡缩略图。"""
+    if not isinstance(item, dict):
+        return {"name": "附件", "kind": "text", "size": 0}
+    meta = {
+        "name": str(item.get("name") or "附件"),
+        "kind": str(item.get("kind") or "text"),
+        "size": int(item.get("size") or 0),
+    }
+    if meta["kind"] == "image" and item.get("data_url"):
+        meta["data_url"] = item["data_url"]
+    return meta
+
+
 class SqliteStore:
     def __init__(
         self,
@@ -871,6 +885,10 @@ class SqliteStore:
             "intent": row["intent"],
             "status": row["task_status"],
             "task_type": taskType,
+            "attachments": [
+                _chatAttachmentMeta(item)
+                for item in (_load(row["attachments_json"], []) or [])
+            ],
             "created_at": row["created_at"],
         }
 
@@ -879,7 +897,7 @@ class SqliteStore:
         rows = self._rows(
             """
             SELECT m.id, m.session_id, m.role, m.kind, m.content, m.task_id, m.intent,
-                   m.meta_json, m.created_at,
+                   m.meta_json, m.attachments_json, m.created_at,
                    t.status AS task_status,
                    t.task_card_json AS task_card_json
               FROM chat_messages m
@@ -901,14 +919,15 @@ class SqliteStore:
         taskId: str | None = None,
         intent: str | None = None,
         meta: dict[str, Any] | None = None,
+        attachments: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         messageId = newId("msg")
         now = utcNowIso()
         with self._lock:
             self._db.execute(
                 "INSERT INTO chat_messages"
-                " (id, session_id, role, kind, content, task_id, intent, meta_json, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " (id, session_id, role, kind, content, task_id, intent, meta_json, attachments_json, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     messageId,
                     sessionId,
@@ -918,6 +937,7 @@ class SqliteStore:
                     taskId,
                     intent,
                     _dump(meta or {}) or "{}",
+                    _dump(attachments or []) or "[]",
                     now,
                 ),
             )
@@ -932,6 +952,7 @@ class SqliteStore:
             "intent": intent,
             "status": None,
             "task_type": None,
+            "attachments": [_chatAttachmentMeta(item) for item in (attachments or [])],
             "created_at": now,
         }
 

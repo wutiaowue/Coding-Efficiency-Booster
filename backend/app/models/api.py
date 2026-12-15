@@ -492,6 +492,13 @@ class AiChatConversationListResponse(BaseModel):
     trace_id: str
 
 
+class ChatAttachmentMeta(BaseModel):
+    name: str
+    kind: str
+    size: int = 0
+    data_url: str | None = None
+
+
 class ChatMessage(BaseModel):
     id: str
     session_id: str
@@ -502,6 +509,7 @@ class ChatMessage(BaseModel):
     intent: str | None = None
     status: str | None = None
     task_type: str | None = None
+    attachments: list[ChatAttachmentMeta] = Field(default_factory=list)
     created_at: str
 
 

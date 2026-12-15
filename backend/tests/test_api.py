@@ -938,3 +938,71 @@ def test_workbench_chat_favorite_api(client, keyFactory, monkeypatch):
     target = next(item for item in sessions if item["id"] == sessionId)
     assert target["task_count"] == 0
     assert target["chat_message_count"] == 4
+
+
+def test_workbench_chat_attachments_roundtrip(client, keyFactory, monkeypatch):
+    from app.sessions.models import TaskRecord
+
+    runtime = client.app.state.runtime
+    sessionId = client.post(
+        "/api/v1/sessions", json={}, headers={"Idempotency-Key": keyFactory()}
+    ).json()["data"]["id"]
+
+    async def fakeCreateTask(sid, repoUrl, requirement):
+        task = TaskRecord(
+            id="task_chat_att",
+            session_id=sid,
+            trace_id="trc_chat_att",
+            repo_url=repoUrl,
+            requirement=requirement,
+            config_snapshot={},
+        )
+        await runtime.store.addTask(sid, task)
+        return task
+
+    async def fakeClassify(history, text):
+        return {
+            "intent": "new_task",
+            "reason": "带附件的任务",
+            "full_name": "",
+            "repo_url": "",
+        }
+
+    monkeypatch.setattr(runtime.taskManager, "createTask", fakeCreateTask)
+    monkeypatch.setattr(runtime.workbenchChat, "_classifyIntent", fakeClassify)
+
+    response = client.post(
+        f"/api/v1/sessions/{sessionId}/messages",
+        json={
+            "content": "修复 https://github.com/pallets/click 的空输入缺陷",
+            "attachments": [
+                {"name": "notes.txt", "kind": "text", "size": 12, "text": "补充上下文"},
+                {"name": "shot.png", "kind": "image", "size": 8, "data_url": "data:image/png;base64,AA=="},
+                {"name": "spec.docx", "kind": "document", "size": 4, "file_base64": "c2VjcmV0"},
+            ],
+        },
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["user_message"]["attachments"][0]["name"] == "notes.txt"
+    assert data["user_message"]["attachments"][0]["kind"] == "text"
+    assert "text" not in data["user_message"]["attachments"][0]
+    assert data["user_message"]["attachments"][1]["data_url"].startswith("data:image/png;base64,")
+    assert data["user_message"]["attachments"][2]["name"] == "spec.docx"
+    assert data["user_message"]["attachments"][2]["kind"] == "document"
+    assert "file_base64" not in data["user_message"]["attachments"][2]
+
+    listing = client.get(f"/api/v1/sessions/{sessionId}/messages").json()["data"]
+    assert listing[0]["attachments"][0]["kind"] == "text"
+    assert listing[1]["attachments"] == []
+
+    invalid = client.post(
+        f"/api/v1/sessions/{sessionId}/messages",
+        json={
+            "content": "非法附件",
+            "attachments": [{"name": "bad.png", "kind": "image", "size": 8, "data_url": "https://example.com/x.png"}],
+        },
+        headers={"Idempotency-Key": keyFactory()},
+    )
+    assert invalid.status_code == 422

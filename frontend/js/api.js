@@ -64,9 +64,9 @@ export const api = {
   getSession: (sessionId) => request("GET", `/api/v1/sessions/${encodeURIComponent(sessionId)}`),
   listSessionMessages: (sessionId) =>
     request("GET", `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`),
-  sendSessionMessage: (sessionId, content) =>
+  sendSessionMessage: (sessionId, content, attachments) =>
     request("POST", `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
-      body: { content },
+      body: { content, attachments },
     }),
   setSessionPinned: (sessionId, pinned) =>
     request("PATCH", `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {

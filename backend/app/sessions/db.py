@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     task_id TEXT,
     intent TEXT,
     meta_json TEXT NOT NULL DEFAULT '{}',
+    attachments_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
 );
 
@@ -197,6 +198,12 @@ def _ensureColumns(connection: sqlite3.Connection) -> None:
         connection.commit()
     if "display_name" not in summaryColumns:
         connection.execute("ALTER TABLE project_summaries ADD COLUMN display_name TEXT")
+        connection.commit()
+    chatColumns = {row[1] for row in connection.execute("PRAGMA table_info(chat_messages)")}
+    if "attachments_json" not in chatColumns:
+        connection.execute(
+            "ALTER TABLE chat_messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'"
+        )
         connection.commit()
 
 

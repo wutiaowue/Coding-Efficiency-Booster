@@ -22,5 +22,8 @@ async def sendSessionMessage(
     session_id: str, payload: ChatMessageRequest, request: Request
 ) -> dict:
     runtime = getRuntime(request)
-    data = await runtime.workbenchChat.sendMessage(session_id, payload.content)
+    attachments = [item.model_dump(exclude_none=True) for item in payload.attachments]
+    data = await runtime.workbenchChat.sendMessage(
+        session_id, payload.content, attachments=attachments
+    )
     return envelope(data)

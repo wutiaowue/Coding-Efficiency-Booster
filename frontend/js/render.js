@@ -892,6 +892,20 @@ function renderChatTaskBubble(message, task, expanded, ui) {
  * @param {Object} ui 任务详情 UI 状态（diff/验证轮次）
  * @param {{pending?: boolean, loading?: boolean, error?: string, expandedTaskIds?: Set<string>|string[], expandedTaskId?: string}} options
  */
+function renderChatAttachmentChips(attachments = []) {
+  const items = Array.isArray(attachments) ? attachments : [];
+  if (!items.length) return "";
+  return `<div class="chat-msg-attachments">${items
+    .map((item) => {
+      const name = escapeHtml(item.name || "附件");
+      if (item.kind === "image" && typeof item.data_url === "string" && item.data_url) {
+        return `<span class="chat-attachment-chip"><img src="${escapeHtml(item.data_url)}" alt="" loading="lazy" /><span class="name">${name}</span></span>`;
+      }
+      return `<span class="chat-attachment-chip"><span class="file-icon" aria-hidden="true">📄</span><span class="name">${name}</span></span>`;
+    })
+    .join("")}</div>`;
+}
+
 export function renderChatThread(messages = [], tasks = {}, ui = {}, options = {}) {
   if (options.loading && !messages.length) {
     return '<div class="chat-empty chat-empty-loading">正在加载对话记录…</div>';
@@ -916,7 +930,7 @@ export function renderChatThread(messages = [], tasks = {}, ui = {}, options = {
     if (message.role === "user") {
       parts.push(`
         <div class="chat-msg chat-msg-user">
-          <div class="chat-bubble chat-bubble-user">${renderChatText(message.content)}</div>
+          <div class="chat-bubble chat-bubble-user">${renderChatText(message.content)}${renderChatAttachmentChips(message.attachments)}</div>
         </div>`);
     } else if (message.kind === "assistant_task") {
       const task = message.task_id ? tasks[message.task_id] : null;
@@ -960,10 +974,33 @@ export function renderChatComposer({ sending = false, error = "" } = {}) {
           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
       </svg>
     </button>
-    <div class="chat-composer">
+    <div class="chat-composer" id="chatComposer">
+      <div id="chatFiles" class="chat-files hidden" aria-live="polite"></div>
       <textarea id="chatInput" class="chat-input" maxlength="2000" rows="2"
         placeholder="用自然语言描述你的需求，可带 GitHub 仓库链接，例如：修复 https://github.com/pallets/click 的空输入缺陷"></textarea>
       <div class="chat-composer-foot">
+        <div class="chat-composer-tools">
+          <button class="btn btn-ghost btn-icon" id="chatVoiceBtn" type="button"
+            data-action="toggle-chat-voice" aria-label="语音输入" title="语音输入" disabled>
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+              <path d="M12 15.2a3.2 3.2 0 0 0 3.2-3.2V6a3.2 3.2 0 1 0-6.4 0v6a3.2 3.2 0 0 0 3.2 3.2z"
+                fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
+              <path d="M6.5 11.2a5.5 5.5 0 0 0 11 0M12 16.7v3.3" fill="none" stroke="currentColor"
+                stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+            <span class="chat-voice-label">语音</span>
+          </button>
+          <button class="btn btn-ghost btn-icon" id="chatAttachBtn" type="button"
+            data-action="chat-attach" aria-label="添加附件" title="添加附件">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+              <path d="M8.5 12.5 15 6a3.5 3.5 0 1 1 5 5l-7 7a5.5 5.5 0 1 1-7.8-7.8l7.2-7.2"
+                fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+            <span class="chat-attach-label">附件</span>
+          </button>
+          <input id="chatFileInput" type="file" multiple class="hidden"
+            aria-hidden="true" tabindex="-1" />
+        </div>
         <span class="chat-hint">Enter 发送 · Shift+Enter 换行 · 自动识别「代码修改 / 只读审查」</span>
         <span class="counter" id="chatCharCount">0 / 2000</span>
         <button class="btn btn-primary" id="chatSendBtn" type="button" data-action="send-chat" ${sending ? "disabled" : ""}>${sending ? "执行中…" : "发送"}</button>

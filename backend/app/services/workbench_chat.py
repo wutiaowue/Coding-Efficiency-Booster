@@ -90,7 +90,13 @@ class WorkbenchChatService:
 
     # ---------- 写 ----------
 
-    async def sendMessage(self, sessionId: str, content: str) -> dict[str, Any]:
+    async def sendMessage(
+        self,
+        sessionId: str,
+        content: str,
+        *,
+        attachments: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         text = str(content or "").strip()
         if not text:
             raise validationError([{"field": "content", "message": "消息不能为空"}])
@@ -110,12 +116,23 @@ class WorkbenchChatService:
             classification = {"intent": "new_task", "reason": "意图识别失败，按新任务处理"}
         intent = classification["intent"]
         if intent == "new_task":
-            return await self._startTask(sessionId, text, hasHistory=bool(history))
+            return await self._startTask(
+                sessionId, text, hasHistory=bool(history), attachments=attachments
+            )
         if intent in FAVORITE_INTENTS:
-            return await self._applyFavorite(sessionId, history, text, intent, classification)
-        return await self._answerQuestion(sessionId, history, text)
+            return await self._applyFavorite(
+                sessionId, history, text, intent, classification, attachments=attachments
+            )
+        return await self._answerQuestion(sessionId, history, text, attachments=attachments)
 
-    async def _startTask(self, sessionId: str, text: str, *, hasHistory: bool) -> dict[str, Any]:
+    async def _startTask(
+        self,
+        sessionId: str,
+        text: str,
+        *,
+        hasHistory: bool,
+        attachments: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         repoUrl, requirement = self._resolveRepo(sessionId, text)
         task = await self._taskManager.createTask(sessionId, repoUrl, requirement)
         userMsg = self._store.addChatMessage(
@@ -126,6 +143,7 @@ class WorkbenchChatService:
             taskId=task.id,
             intent="new_task" if hasHistory else None,
             meta={"repo_url": repoUrl},
+            attachments=attachments,
         )
         assistantMsg = self._store.addChatMessage(
             sessionId,
@@ -175,6 +193,8 @@ class WorkbenchChatService:
         text: str,
         intent: str,
         classification: dict[str, Any],
+        *,
+        attachments: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """轻量收藏操作：只写收藏表与对话消息，不创建任务。"""
         repoUrl, fullName = self._resolveFavoriteRepo(sessionId, text, classification)
@@ -205,6 +225,7 @@ class WorkbenchChatService:
             text,
             intent=intent,
             meta=meta,
+            attachments=attachments,
         )
         assistantMsg = self._store.addChatMessage(
             sessionId,
@@ -251,11 +272,21 @@ class WorkbenchChatService:
             self._store.setSessionTitle(sessionId, title)
 
     async def _answerQuestion(
-        self, sessionId: str, history: list[dict[str, Any]], text: str
+        self,
+        sessionId: str,
+        history: list[dict[str, Any]],
+        text: str,
+        *,
+        attachments: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         session = self._store.requireSession(sessionId)
         userMsg = self._store.addChatMessage(
-            sessionId, "user", "user_followup", text, intent="question"
+            sessionId,
+            "user",
+            "user_followup",
+            text,
+            intent="question",
+            attachments=attachments,
         )
         lastTaskId = session.task_ids[0] if session.task_ids else None
         try:

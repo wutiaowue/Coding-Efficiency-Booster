@@ -191,3 +191,4 @@ class ChatMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content: str = Field(min_length=1, max_length=2000)
+    attachments: list[AiAttachmentPayload] = Field(default_factory=list, max_length=5)

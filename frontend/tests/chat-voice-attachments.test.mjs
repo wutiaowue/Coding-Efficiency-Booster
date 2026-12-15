@@ -94,16 +94,19 @@ test("附件类型白名单与大小阈值配置正确", () => {
   assert.ok(attachmentSection.includes("const CHAT_MAX_FILES = 5;"));
   assert.ok(attachmentSection.includes("const CHAT_MAX_TEXT_BYTES = 2 * 1024 * 1024;"));
   assert.ok(attachmentSection.includes("const CHAT_MAX_IMAGE_BYTES = 5 * 1024 * 1024;"));
-  assert.ok(attachmentSection.includes("const CHAT_MAX_DOCX_BYTES = 5 * 1024 * 1024;"));
+  // 文档附件（Word / PDF / Excel）改为独立上传 + 解析，阈值按类型区分
+  assert.ok(attachmentSection.includes("const CHAT_MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;"));
+  assert.ok(attachmentSection.includes("const CHAT_MAX_SHEET_BYTES = 5 * 1024 * 1024;"));
   assert.ok(
     attachmentSection.includes(
       '"txt md markdown json csv yaml yml log xml html py js ts jsx tsx vue java go rs c cpp h cs php rb kt swift sh sql ini toml cfg"',
     ),
   );
   assert.ok(attachmentSection.includes('new Set(["png", "jpg", "jpeg", "webp", "gif"])'));
+  assert.ok(attachmentSection.includes('new Set(["doc", "docx", "pdf", "xls", "xlsx"])'));
 });
 
-test("附件载荷按类型映射为 text / data_url / file_base64", () => {
+test("附件载荷按类型映射为 text / data_url，文档附件只传 attachment_id", () => {
   const payloadSource = sliceBetween(
     attachmentSection,
     "function chatAttachmentPayload",
@@ -112,15 +115,16 @@ test("附件载荷按类型映射为 text / data_url / file_base64", () => {
   assert.ok(payloadSource.includes("kind: file.kind"));
   assert.ok(payloadSource.includes("text: file.text"));
   assert.ok(payloadSource.includes("data_url: file.dataUrl"));
-  assert.ok(payloadSource.includes("file_base64: file.fileBase64"));
+  // 文档正文由后端解析并存储，前端不再上传 base64
+  assert.ok(!payloadSource.includes("file_base64: file.fileBase64"));
 });
 
 test("超出数量/大小限制与不支持类型给出明确提示", () => {
   assert.ok(attachmentSection.includes("`单次最多上传 ${CHAT_MAX_FILES} 个附件`"));
   assert.ok(attachmentSection.includes("`图片「${file.name}」超过 5MB`"));
   assert.ok(attachmentSection.includes("`文件「${file.name}」超过 2MB`"));
-  assert.ok(attachmentSection.includes("`文档「${file.name}」超过 5MB`"));
-  assert.ok(attachmentSection.includes("类型不支持，请上传文本、代码、图片或 .docx"));
+  assert.ok(attachmentSection.includes("`文档「${file.name}」超过 ${chatDocumentLimitLabel(ext)}`"));
+  assert.ok(attachmentSection.includes("类型不支持，请上传文本、代码、图片或 Word/PDF/Excel 文档"));
 });
 
 test("附件读取展示进度条并支持取消上传", () => {
@@ -257,8 +261,9 @@ test("兜底定时器在资源释放时被清理，避免误复位后续录音",
 });
 
 test("发送消息时仅携带已完成附件，成功后清空附件列表", () => {
-  assert.ok(sendSection.includes('.filter((item) => item.status === "done")'));
+  assert.ok(sendSection.includes('item.status === "done" && item.kind !== "document"'));
   assert.ok(sendSection.includes(".map((item) => chatAttachmentPayload(item))"));
-  assert.ok(sendSection.includes("api.sendSessionMessage(sessionId, content, attachments)"));
+  assert.ok(sendSection.includes("attachmentIds"));
+  assert.ok(sendSection.includes("api.sendSessionMessage("));
   assert.ok(sendSection.includes("state.chat.attachments = [];"));
 });

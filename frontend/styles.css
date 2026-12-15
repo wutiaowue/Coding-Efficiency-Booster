@@ -3161,6 +3161,32 @@ pre.code.small { max-height: 230px; font-size: 11px; }
   color: var(--muted);
 }
 .chat-file-chip.is-reading { border-color: color-mix(in srgb, var(--accent) 32%, var(--line)); }
+.chat-file-chip.is-uploading,
+.chat-file-chip.is-parsing { border-color: color-mix(in srgb, var(--accent) 32%, var(--line)); }
+.chat-file-chip.is-done { border-color: color-mix(in srgb, var(--green) 34%, var(--line)); }
+.chat-file-chip.is-failed { border-color: color-mix(in srgb, var(--red) 40%, var(--line)); }
+.chat-file-status {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 10px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+.chat-file-status.is-uploading,
+.chat-file-status.is-reading,
+.chat-file-status.is-parsing { color: var(--accent-strong); }
+.chat-file-status.is-done { color: var(--green); }
+.chat-file-status.is-failed { color: var(--red); }
+.chat-file-error {
+  flex: 1 1 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--red);
+}
 .chat-file-thumb {
   width: 28px;
   height: 28px;

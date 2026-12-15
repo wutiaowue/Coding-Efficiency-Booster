@@ -1889,11 +1889,17 @@ const CHAT_TEXT_EXTENSIONS = new Set(
   ),
 );
 const CHAT_IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
+/** 文档类附件：Word / PDF / Excel 走独立上传 + 云端/本地解析，展示解析状态 */
+const CHAT_DOCUMENT_EXTENSIONS = new Set(["doc", "docx", "pdf", "xls", "xlsx"]);
 const CHAT_MAX_FILES = 5;
 const CHAT_MAX_TEXT_BYTES = 2 * 1024 * 1024;
 const CHAT_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const CHAT_MAX_DOCX_BYTES = 5 * 1024 * 1024;
+const CHAT_MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+const CHAT_MAX_SHEET_BYTES = 5 * 1024 * 1024;
 const CHAT_TEXT_LIMIT = 20000;
+/** 解析状态轮询间隔与上限：20 次 × 3s ≈ 60s 后停止自动轮询 */
+const CHAT_ATTACHMENT_POLL_MS = 3000;
+const CHAT_ATTACHMENT_POLL_MAX = 20;
 
 function chatAttachmentPayload(file) {
   return {
@@ -1902,8 +1908,61 @@ function chatAttachmentPayload(file) {
     size: file.size,
     ...(file.kind === "text" ? { text: file.text } : {}),
     ...(file.kind === "image" ? { data_url: file.dataUrl } : {}),
-    ...(file.kind === "document" ? { file_base64: file.fileBase64 } : {}),
   };
+}
+
+/** 文档附件上限：Excel 5MB，Word/PDF 10MB，与后端阈值保持一致。 */
+function chatDocumentLimit(ext) {
+  return ext === "xls" || ext === "xlsx" ? CHAT_MAX_SHEET_BYTES : CHAT_MAX_DOCUMENT_BYTES;
+}
+
+function chatDocumentLimitLabel(ext) {
+  return ext === "xls" || ext === "xlsx" ? "5MB" : "10MB";
+}
+
+/** 上传文档附件并轮询解析状态：uploading → parsing → done / failed。 */
+async function uploadChatDocument(file, entry, ext) {
+  const fileBase64 = await readFileAsBase64WithProgress(file, entry);
+  entry.fileBase64 = "";
+  entry.status = "uploading";
+  entry.progress = 100;
+  renderChatAttachments();
+  const payload = await api.uploadAttachment(file.name, fileBase64, state.currentSessionId);
+  const data = payload.data || {};
+  entry.attachmentId = data.id;
+  entry.status = data.status || "parsing";
+  entry.error = data.error || "";
+  renderChatAttachments();
+  await pollChatDocument(entry, ext);
+}
+
+/** 轮询解析状态；解析失败时保留条目并展示后端返回的原因。 */
+async function pollChatDocument(entry, ext) {
+  for (let attempt = 0; attempt < CHAT_ATTACHMENT_POLL_MAX; attempt += 1) {
+    if (!state.chat.attachments.some((item) => item.id === entry.id)) return;
+    if (entry.status === "done" || entry.status === "failed") return;
+    await new Promise((resolve) => setTimeout(resolve, CHAT_ATTACHMENT_POLL_MS));
+    if (!state.chat.attachments.some((item) => item.id === entry.id)) return;
+    try {
+      const payload = await api.getAttachment(entry.attachmentId);
+      const data = payload.data || {};
+      entry.status = data.status || entry.status;
+      entry.error = data.error || "";
+      entry.text = data.text || "";
+      renderChatAttachments();
+      if (entry.status === "done" || entry.status === "failed") return;
+    } catch (error) {
+      entry.status = "failed";
+      entry.error = error.message || "解析状态查询失败";
+      renderChatAttachments();
+      return;
+    }
+  }
+  if (entry.status !== "done") {
+    entry.status = "failed";
+    entry.error = `解析超时，请稍后重新上传（.${ext}）`;
+    renderChatAttachments();
+  }
 }
 
 async function addChatFiles(fileList) {
@@ -1962,9 +2021,13 @@ async function addChatFiles(fileList) {
         entry.text = text;
         entry.status = "done";
         entry.reader = null;
-      } else if (ext === "docx") {
-        if (file.size > CHAT_MAX_DOCX_BYTES) {
-          showToast(`文档「${file.name}」超过 5MB`, "error");
+      } else if (CHAT_DOCUMENT_EXTENSIONS.has(ext)) {
+        if (ext === "doc") {
+          showToast(`「${file.name}」为旧版 .doc，请另存为 .docx 后上传`, "error");
+          continue;
+        }
+        if (file.size > chatDocumentLimit(ext)) {
+          showToast(`文档「${file.name}」超过 ${chatDocumentLimitLabel(ext)}`, "error");
           continue;
         }
         const entry = {
@@ -1975,16 +2038,18 @@ async function addChatFiles(fileList) {
           progress: 0,
           status: "reading",
           reader: null,
-          fileBase64: "",
+          attachmentId: "",
+          error: "",
+          text: "",
         };
         state.chat.attachments.push(entry);
         renderChatAttachments();
-        const fileBase64 = await readFileAsBase64WithProgress(file, entry);
-        entry.fileBase64 = fileBase64;
-        entry.status = "done";
-        entry.reader = null;
+        await uploadChatDocument(file, entry, ext);
       } else {
-        showToast(`「${file.name}」类型不支持，请上传文本、代码、图片或 .docx`, "error");
+        showToast(
+          `「${file.name}」类型不支持，请上传文本、代码、图片或 Word/PDF/Excel 文档`,
+          "error",
+        );
         continue;
       }
     } catch (error) {
@@ -2056,6 +2121,15 @@ function removeChatFile(fileId) {
   renderChatAttachments();
 }
 
+/** 附件状态文案：上传中 / 解析中 / 解析成功 / 解析失败。 */
+const CHAT_ATTACHMENT_STATUS_TEXT = {
+  reading: "上传中",
+  uploading: "上传中",
+  parsing: "解析中",
+  done: "解析成功",
+  failed: "解析失败",
+};
+
 function renderChatAttachments() {
   const host = document.getElementById("chatFiles");
   if (!host) return;
@@ -2067,19 +2141,40 @@ function renderChatAttachments() {
       const progress = isReading
         ? `<span class="chat-file-progress"><span style="width:${file.progress}%"></span></span>`
         : "";
+      const statusText = CHAT_ATTACHMENT_STATUS_TEXT[file.status] || "";
+      const statusClass = `is-${file.status || "reading"}`;
+      const status =
+        file.kind === "document" && statusText
+          ? `<span class="chat-file-status ${statusClass}">${statusText}</span>`
+          : "";
+      const reason =
+        file.status === "failed" && file.error
+          ? `<span class="chat-file-error" title="${escapeHtml(file.error)}">${escapeHtml(file.error)}</span>`
+          : "";
       const preview =
         file.kind === "image" && file.dataUrl
           ? `<img class="chat-file-thumb" src="${escapeHtml(file.dataUrl)}" alt="" />`
-          : `<span class="chat-file-icon" aria-hidden="true">${file.kind === "document" ? "DOC" : "TXT"}</span>`;
+          : `<span class="chat-file-icon" aria-hidden="true">${chatFileBadge(file)}</span>`;
       return `
-        <span class="chat-file-chip ${isReading ? "is-reading" : ""}">
+        <span class="chat-file-chip ${isReading ? "is-reading" : ""} ${statusClass}">
           ${preview}
           <span class="chat-file-name">${escapeHtml(file.name)}</span>
+          ${status}
+          ${reason}
           ${progress}
           <button class="chat-file-remove" type="button" data-action="remove-chat-file" data-id="${escapeHtml(file.id)}" aria-label="删除附件">×</button>
         </span>`;
     })
     .join("");
+}
+
+/** 附件图标：按扩展名区分 DOC / PDF / XLS，其余沿用 TXT。 */
+function chatFileBadge(file) {
+  if (file.kind !== "document") return "TXT";
+  const ext = fileExtension(file.name);
+  if (ext === "pdf") return "PDF";
+  if (ext === "xls" || ext === "xlsx") return "XLS";
+  return "DOC";
 }
 
 /* ---------------- 语音输入（工作台 / 问 AI 共用） ---------------- */
@@ -2426,6 +2521,21 @@ async function sendChatMessage() {
     setChatError("内容不能超过 2000 字");
     return;
   }
+  // 文档仍在解析或解析失败时不允许发送，避免把半成品交给模型
+  const pendingDocs = state.chat.attachments.filter(
+    (item) => item.kind === "document" && item.status !== "done" && item.status !== "failed",
+  );
+  if (pendingDocs.length) {
+    setChatError(`「${pendingDocs[0].name}」仍在解析中，请等待解析完成后再发送`);
+    return;
+  }
+  const failedDocs = state.chat.attachments.filter(
+    (item) => item.kind === "document" && item.status === "failed",
+  );
+  if (failedDocs.length) {
+    setChatError(`「${failedDocs[0].name}」解析失败，请删除后重新上传`);
+    return;
+  }
   setChatError("");
   let sessionId = state.currentSessionId;
   try {
@@ -2441,9 +2551,19 @@ async function sendChatMessage() {
     setChatBusy(true);
     renderTaskArea();
     const attachments = state.chat.attachments
-      .filter((item) => item.status === "done")
+      .filter((item) => item.status === "done" && item.kind !== "document")
       .map((item) => chatAttachmentPayload(item));
-    const payload = await api.sendSessionMessage(sessionId, content, attachments);
+    // 文档附件已在服务端解析完成，只提交 attachment_id，正文由后端回填
+    const attachmentIds = state.chat.attachments
+      .filter((item) => item.status === "done" && item.kind === "document")
+      .map((item) => item.attachmentId)
+      .filter(Boolean);
+    const payload = await api.sendSessionMessage(
+      sessionId,
+      content,
+      attachments,
+      attachmentIds,
+    );
     const data = payload.data || {};
     if (input) input.value = "";
     state.chat.attachments = [];

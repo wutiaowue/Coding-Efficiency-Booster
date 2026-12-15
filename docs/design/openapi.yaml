@@ -432,6 +432,86 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/attachments:
+    post:
+      tags: [Attachments]
+      summary: 上传文档附件并异步解析
+      description: |
+        支持 .doc / .docx / .pdf / .xls / .xlsx。Word 与 PDF 提交云端 MinerU 精准解析
+        （申请签名上传链接 → PUT 上传 → 轮询批次结果 → 下载结果 zip），Excel 由后端用标准库
+        本地解析；旧版二进制 .doc 不支持，需另存为 .docx。
+
+        接口立即返回 202 与附件记录（status=uploading），解析在后台进行；前端轮询
+        `GET /api/v1/attachments/{attachment_id}` 获取 uploading / parsing / done / failed 四态。
+        解析完成后通过 `POST /api/v1/sessions/{session_id}/messages` 的 `attachment_ids` 引用，
+        正文由后端回填，前端不重复上传文件内容。
+
+        大小限制：Word/PDF 10MB、Excel 5MB；类型或大小超限返回 400，MinerU 未配置返回 503。
+      operationId: uploadAttachment
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AttachmentUploadRequest"
+      responses:
+        "202":
+          description: 已受理，解析在后台进行
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttachmentResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/attachments/{attachment_id}:
+    get:
+      tags: [Attachments]
+      summary: 查询文档附件解析状态
+      description: |
+        返回附件解析状态与结构化结果。`status` 取值 uploading / parsing / done / failed；
+        `progress` 为 0–100；`text` 为解析后的纯文本（Markdown 优先）；`blocks` 为统一结构化块
+        （heading / paragraph / list / table / image / formula / footer / other），
+        `page` 与 `level` 为可选字段；`error` 仅在 failed 时返回可读原因。
+      operationId: getAttachment
+      parameters:
+        - name: attachment_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 查询成功
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttachmentResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/v1/speech/transcriptions:
     post:
       tags: [Speech]
@@ -2858,6 +2938,12 @@ components:
           maxItems: 5
           items:
             $ref: "#/components/schemas/AiAttachmentPayload"
+        attachment_ids:
+          type: array
+          maxItems: 5
+          description: 已通过 /api/v1/attachments 解析完成（status=done）的文档附件 ID，正文由后端回填
+          items:
+            type: string
 
     ChatSendData:
       type: object
@@ -2880,6 +2966,99 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/ChatSendData"
+        trace_id:
+          type: string
+
+    AttachmentUploadRequest:
+      type: object
+      required: [name, content_base64]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: 文件名（含扩展名），用于判定类型与大小阈值
+          example: 需求说明.pdf
+        content_base64:
+          type: string
+          maxLength: 209715200
+          description: 文件原始字节的 base64 编码（不含 data URL 前缀）
+        session_id:
+          type: string
+          nullable: true
+          description: 可选，关联会话；删除会话时同步清理附件
+
+    AttachmentBlock:
+      type: object
+      required: [type, text]
+      properties:
+        type:
+          type: string
+          enum: [heading, paragraph, list, table, image, formula, footer, other]
+        text:
+          type: string
+        page:
+          type: integer
+          description: 0 基页码，MinerU 结果中存在时返回
+        level:
+          type: integer
+          description: 标题层级，仅 heading 有值
+        caption:
+          type: string
+          description: 图片或表格的题注
+
+    AttachmentData:
+      type: object
+      required: [id, name, kind, size, status, progress, text, blocks, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          example: att_7f3c2a
+        session_id:
+          type: string
+          nullable: true
+        name:
+          type: string
+          example: 需求说明.pdf
+        kind:
+          type: string
+          enum: [word, pdf, excel]
+        size:
+          type: integer
+        status:
+          type: string
+          enum: [uploading, parsing, done, failed]
+        progress:
+          type: integer
+          minimum: 0
+          maximum: 100
+        text:
+          type: string
+          description: 解析后的纯文本（优先 Markdown 原文），最长 60000 字
+        blocks:
+          type: array
+          items:
+            $ref: "#/components/schemas/AttachmentBlock"
+        error:
+          type: string
+          nullable: true
+          description: 解析失败原因，仅 status=failed 时有值
+        provider:
+          type: string
+          enum: [mineru, local]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AttachmentResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/AttachmentData"
         trace_id:
           type: string
 

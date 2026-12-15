@@ -192,6 +192,26 @@ class ChatMessageRequest(BaseModel):
 
     content: str = Field(min_length=1, max_length=2000)
     attachments: list[AiAttachmentPayload] = Field(default_factory=list, max_length=5)
+    # 已通过 /api/v1/attachments 解析完成的文档附件 ID，正文由后端回填
+    attachment_ids: list[str] = Field(default_factory=list, max_length=5)
+
+
+class AttachmentUploadRequest(BaseModel):
+    """文档附件上传：Word / PDF / Excel 以 base64 随 JSON 提交。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+    content_base64: str = Field(default="", max_length=200 * 1024 * 1024)
+    session_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator("name")
+    @classmethod
+    def normalizeName(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("文件名不能为空")
+        return stripped
 
 
 class SpeechTranscriptRequest(BaseModel):

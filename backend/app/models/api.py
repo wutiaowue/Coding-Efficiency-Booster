@@ -537,3 +537,26 @@ class SpeechTranscriptData(BaseModel):
 class SpeechTranscriptResponse(BaseModel):
     data: SpeechTranscriptData
     trace_id: str
+
+
+class AttachmentData(BaseModel):
+    """文档附件解析状态：uploading / parsing / done / failed。"""
+
+    id: str
+    session_id: str | None = None
+    name: str
+    kind: str
+    size: int = 0
+    status: str
+    progress: int = 0
+    text: str = ""
+    blocks: list[dict[str, Any]] = Field(default_factory=list)
+    error: str | None = None
+    provider: str = ""
+    created_at: str
+    updated_at: str
+
+
+class AttachmentResponse(BaseModel):
+    data: AttachmentData
+    trace_id: str

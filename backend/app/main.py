@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import (
     ai,
+    attachments,
     chat,
     favorites,
     recommendations,
@@ -148,6 +149,7 @@ app.include_router(repos.router)
 app.include_router(favorites.router)
 app.include_router(recommendations.router)
 app.include_router(ai.router)
+app.include_router(attachments.router)
 app.include_router(sessions.router)
 app.include_router(chat.router)
 app.include_router(speech.router)

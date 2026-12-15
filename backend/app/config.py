@@ -122,6 +122,23 @@ class AppSettings(BaseSettings):
     # 对话历史记录的「操作人」；本地单用户场景默认本机用户
     ai_chat_operator: str = "本机用户"
 
+    # 文档附件解析（Word / PDF / Excel）：Excel 用标准库本地解析，Word / PDF 交给云端 MinerU。
+    # MinerU 走精准解析 v4（申请上传链接 → PUT 上传 → 轮询/回调 → 下载结果 zip）
+    mineru_token: str = ""
+    mineru_base_url: str = "https://mineru.net"
+    mineru_model_version: str = "vlm"
+    mineru_timeout_sec: int = Field(default=60, ge=5, le=300)
+    mineru_poll_interval_sec: float = Field(default=3.0, gt=0, le=30)
+    mineru_task_timeout_sec: int = Field(default=300, ge=5, le=1800)
+    mineru_max_retries: int = Field(default=2, ge=0, le=5)
+    # 结果回调：本地部署无法被公网访问时留空，改用轮询；配置后按 uid + seed + content 校验签名
+    mineru_callback_url: str = ""
+    mineru_uid: str = ""
+    # 附件上限：单个文件大小与解析后正文长度
+    attachment_max_doc_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=200 * 1024 * 1024)
+    attachment_max_sheet_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
+    attachment_max_text_chars: int = Field(default=60000, ge=1000, le=200000)
+
     @model_validator(mode="after")
     def checkTimeoutConsistency(self) -> "AppSettings":
         if self.task_timeout_sec < self.container_timeout_sec:

@@ -159,6 +159,27 @@ CREATE TABLE IF NOT EXISTS project_favorites (
 
 CREATE INDEX IF NOT EXISTS idx_project_favorites_created
     ON project_favorites (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS attachments (
+    id TEXT PRIMARY KEY,
+    session_id TEXT,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,
+    progress INTEGER NOT NULL DEFAULT 0,
+    text TEXT NOT NULL DEFAULT '',
+    blocks_json TEXT NOT NULL DEFAULT '[]',
+    error TEXT,
+    provider TEXT NOT NULL DEFAULT '',
+    remote_task_id TEXT,
+    remote_batch_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_attachments_session
+    ON attachments (session_id, created_at);
 """
 
 

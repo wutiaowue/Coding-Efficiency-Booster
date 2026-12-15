@@ -64,10 +64,16 @@ export const api = {
   getSession: (sessionId) => request("GET", `/api/v1/sessions/${encodeURIComponent(sessionId)}`),
   listSessionMessages: (sessionId) =>
     request("GET", `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`),
-  sendSessionMessage: (sessionId, content, attachments) =>
+  sendSessionMessage: (sessionId, content, attachments, attachmentIds = []) =>
     request("POST", `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
-      body: { content, attachments },
+      body: { content, attachments, attachment_ids: attachmentIds },
     }),
+  uploadAttachment: (name, contentBase64, sessionId = null) =>
+    request("POST", "/api/v1/attachments", {
+      body: { name, content_base64: contentBase64, session_id: sessionId },
+    }),
+  getAttachment: (attachmentId) =>
+    request("GET", `/api/v1/attachments/${encodeURIComponent(attachmentId)}`),
   transcribeSpeech: (audioBase64) =>
     request("POST", "/api/v1/speech/transcriptions", { body: { audio_base64: audioBase64 } }),
   setSessionPinned: (sessionId, pinned) =>

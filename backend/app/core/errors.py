@@ -41,7 +41,15 @@ def validationError(fields: list[dict[str, str]], message: str = "请求字段�
 
 
 def notFound(resource: str, resourceId: str) -> ApiError:
-    label = "会话" if resource == "session" else "任务" if resource == "task" else "资源"
+    label = (
+        "会话"
+        if resource == "session"
+        else "任务"
+        if resource == "task"
+        else "附件"
+        if resource == "attachment"
+        else "资源"
+    )
     return ApiError(
         404,
         "NOT_FOUND",

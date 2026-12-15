@@ -901,7 +901,9 @@ function renderChatAttachmentChips(attachments = []) {
       if (item.kind === "image" && typeof item.data_url === "string" && item.data_url) {
         return `<span class="chat-attachment-chip"><img src="${escapeHtml(item.data_url)}" alt="" loading="lazy" /><span class="name">${name}</span></span>`;
       }
-      return `<span class="chat-attachment-chip"><span class="file-icon" aria-hidden="true">📄</span><span class="name">${name}</span></span>`;
+      const ext = String(item.name || "").toLowerCase().split(".").pop();
+      const icon = item.kind === "document" ? (ext === "pdf" ? "📕" : ext && ext.startsWith("xls") ? "📊" : "📄") : "📄";
+      return `<span class="chat-attachment-chip"><span class="file-icon" aria-hidden="true">${icon}</span><span class="name">${name}</span></span>`;
     })
     .join("")}</div>`;
 }
@@ -989,6 +991,7 @@ export function renderChatComposer({ sending = false, error = "" } = {}) {
             <span class="chat-attach-label">附件</span>
           </button>
           <input id="chatFileInput" type="file" multiple class="hidden"
+            accept=".txt,.md,.markdown,.json,.csv,.yaml,.yml,.log,.xml,.html,.py,.js,.ts,.jsx,.tsx,.vue,.java,.go,.rs,.c,.cpp,.h,.cs,.php,.rb,.kt,.swift,.sh,.sql,.ini,.toml,.cfg,.png,.jpg,.jpeg,.webp,.gif,.doc,.docx,.pdf,.xls,.xlsx"
             aria-hidden="true" tabindex="-1" />
         </div>
         <span class="counter" id="chatCharCount">0 / 2000</span>

@@ -457,6 +457,7 @@ class SqliteStore:
             )
             self._db.execute("DELETE FROM session_tasks WHERE session_id = ?", (sessionId,))
             self._db.execute("DELETE FROM chat_messages WHERE session_id = ?", (sessionId,))
+            self._db.execute("DELETE FROM attachments WHERE session_id = ?", (sessionId,))
             self._db.execute("DELETE FROM sessions WHERE id = ?", (sessionId,))
             self._commit()
             return taskIds
@@ -964,6 +965,133 @@ class SqliteStore:
             (sessionId,),
         )
         return row["repo_url"] if row is not None else None
+
+    # ---------- 附件与解析状态 ----------
+
+    @staticmethod
+    def _toAttachment(row: sqlite3.Row) -> dict[str, Any]:
+        blocks = _load(row["blocks_json"], []) or []
+        return {
+            "id": row["id"],
+            "session_id": row["session_id"],
+            "name": row["name"],
+            "kind": row["kind"],
+            "size": int(row["size"]),
+            "status": row["status"],
+            "progress": int(row["progress"]),
+            "text": row["text"],
+            "blocks": blocks if isinstance(blocks, list) else [],
+            "error": row["error"] or None,
+            "provider": row["provider"],
+            "remote_task_id": row["remote_task_id"],
+            "remote_batch_id": row["remote_batch_id"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def createAttachment(
+        self,
+        *,
+        attachmentId: str,
+        sessionId: str | None,
+        name: str,
+        kind: str,
+        size: int,
+        status: str,
+        provider: str = "",
+    ) -> dict[str, Any]:
+        now = utcNowIso()
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO attachments"
+                " (id, session_id, name, kind, size, status, progress, text, blocks_json,"
+                "  error, provider, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, 0, '', '[]', NULL, ?, ?, ?)",
+                (attachmentId, sessionId, name, kind, size, status, provider, now, now),
+            )
+            self._commit()
+            row = self._db.execute(
+                "SELECT * FROM attachments WHERE id = ?", (attachmentId,)
+            ).fetchone()
+        return self._toAttachment(row)
+
+    def getAttachment(self, attachmentId: str) -> dict[str, Any] | None:
+        row = self._row("SELECT * FROM attachments WHERE id = ?", (attachmentId,))
+        return self._toAttachment(row) if row is not None else None
+
+    def listAttachments(self, attachmentIds: list[str]) -> list[dict[str, Any]]:
+        if not attachmentIds:
+            return []
+        placeholders = ",".join("?" for _ in attachmentIds)
+        rows = self._rows(
+            f"SELECT * FROM attachments WHERE id IN ({placeholders})", tuple(attachmentIds)
+        )
+        byId = {row["id"]: self._toAttachment(row) for row in rows}
+        return [byId[item] for item in attachmentIds if item in byId]
+
+    def updateAttachment(
+        self,
+        attachmentId: str,
+        *,
+        status: str | None = None,
+        progress: int | None = None,
+        text: str | None = None,
+        blocks: list[dict[str, Any]] | None = None,
+        error: str | None = None,
+        provider: str | None = None,
+        remoteTaskId: str | None = None,
+        remoteBatchId: str | None = None,
+    ) -> dict[str, Any]:
+        fields: list[str] = []
+        params: list[Any] = []
+        if status is not None:
+            fields.append("status = ?")
+            params.append(status)
+        if progress is not None:
+            fields.append("progress = ?")
+            params.append(max(0, min(100, int(progress))))
+        if text is not None:
+            fields.append("text = ?")
+            params.append(text)
+        if blocks is not None:
+            fields.append("blocks_json = ?")
+            params.append(_dump(blocks) or "[]")
+        if error is not None:
+            fields.append("error = ?")
+            params.append(error)
+        if provider is not None:
+            fields.append("provider = ?")
+            params.append(provider)
+        if remoteTaskId is not None:
+            fields.append("remote_task_id = ?")
+            params.append(remoteTaskId)
+        if remoteBatchId is not None:
+            fields.append("remote_batch_id = ?")
+            params.append(remoteBatchId)
+        fields.append("updated_at = ?")
+        params.append(utcNowIso())
+        params.append(attachmentId)
+        with self._lock:
+            self._db.execute(
+                f"UPDATE attachments SET {', '.join(fields)} WHERE id = ?", tuple(params)
+            )
+            self._commit()
+            row = self._db.execute(
+                "SELECT * FROM attachments WHERE id = ?", (attachmentId,)
+            ).fetchone()
+        if row is None:
+            raise notFound("attachment", attachmentId)
+        return self._toAttachment(row)
+
+    def deleteAttachments(self, attachmentIds: list[str]) -> None:
+        if not attachmentIds:
+            return
+        placeholders = ",".join("?" for _ in attachmentIds)
+        with self._lock:
+            self._db.execute(
+                f"DELETE FROM attachments WHERE id IN ({placeholders})", tuple(attachmentIds)
+            )
+            self._commit()
 
     # ---------- AI 对话历史 ----------
 

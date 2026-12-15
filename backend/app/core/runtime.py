@@ -13,6 +13,7 @@ from app.core.events import TaskEventBus
 from app.core.task_logging import TaskLogSink
 from app.core.task_manager import TaskManager
 from app.services.docker import DockerService
+from app.services.attachments import AttachmentService
 from app.services.ai_chat import AiChatService
 from app.services.llm import LlmClient
 from app.services.preflight import PreflightService
@@ -48,6 +49,7 @@ class Runtime:
     workbenchChat: WorkbenchChatService
     speech: SpeechService
     speechLocal: LocalSpeechService
+    attachments: AttachmentService
 
 
 def validateStartup(settings: AppSettings) -> None:
@@ -113,6 +115,7 @@ def buildRuntime(settings: AppSettings) -> Runtime:
     workbenchChat = WorkbenchChatService(store=store, taskManager=taskManager, llm=llm)
     speech = SpeechService(settings)
     speechLocal = LocalSpeechService(settings)
+    attachments = AttachmentService(store=store, settings=settings)
     return Runtime(
         settings=settings,
         settingsService=settingsService,
@@ -134,4 +137,5 @@ def buildRuntime(settings: AppSettings) -> Runtime:
         workbenchChat=workbenchChat,
         speech=speech,
         speechLocal=speechLocal,
+        attachments=attachments,
     )

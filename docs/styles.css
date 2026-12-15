@@ -318,6 +318,13 @@ button, summary, [role="button"] { -webkit-tap-highlight-color: transparent; }
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
+/* 运行配置：固定在窗口左下角（侧边栏底部） */
+.sidebar-foot .settings-btn {
+  display: block;
+  width: 100%;
+  margin-bottom: 10px;
+  text-align: left;
+}
 .memory-note {
   font-size: 10.5px;
   color: var(--faint);
@@ -1132,6 +1139,8 @@ pre.code.small { max-height: 230px; font-size: 11px; }
   }
   .brand { padding-bottom: 12px; }
   .session-list { max-height: 190px; }
+  /* 窄屏侧边栏变顶部区域，运行配置恢复为自适应宽度 */
+  .sidebar-foot .settings-btn { width: auto; display: inline-block; margin-bottom: 8px; }
   .main { min-height: 0; }
   .topbar {
     flex-wrap: wrap;

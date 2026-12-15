@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <title>编码提效助手 · 在线演示</title>
-  <link rel="stylesheet" href="./styles.css?v=20261212-1" />
+  <link rel="stylesheet" href="./styles.css?v=20261215-2" />
 </head>
 <body>
   <div class="app-shell">
@@ -27,6 +27,7 @@
       <div class="session-list" id="sessionList"></div>
 
       <div class="sidebar-foot">
+        <button class="btn btn-ghost settings-btn" id="settingsBtn" type="button">运行配置</button>
         <div class="memory-note">演示模式：会话与任务仅存于浏览器内存，刷新页面回到内置示例。</div>
         <div class="server-time" id="serverTime"></div>
       </div>
@@ -38,7 +39,6 @@
         <div class="topbar-actions">
           <span class="chip demo-chip" title="静态演示：所有任务、补丁、验证与审查结果均由浏览器模拟生成">演示模式 · 模拟数据</span>
           <span class="chip stream" id="connState">实时连接待命</span>
-          <button class="btn btn-ghost" id="settingsBtn" type="button">运行配置</button>
           <div class="theme-switch" id="themeSwitch" role="group" aria-label="主题">
             <button type="button" data-theme-value="light">Light</button>
             <button type="button" data-theme-value="dark">Dark</button>

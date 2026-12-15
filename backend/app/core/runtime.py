@@ -18,6 +18,7 @@ from app.services.llm import LlmClient
 from app.services.preflight import PreflightService
 from app.services.recommendation import RecommendationService
 from app.services.repo_overview import RepoOverviewService
+from app.services.speech import SpeechService
 from app.services.summary_llm import SummaryClient
 from app.services.workbench_chat import WorkbenchChatService
 from app.services.workspace import WorkspaceService
@@ -44,6 +45,7 @@ class Runtime:
     reviewer: ReviewerAgent
     taskManager: TaskManager
     workbenchChat: WorkbenchChatService
+    speech: SpeechService
 
 
 def validateStartup(settings: AppSettings) -> None:
@@ -107,6 +109,7 @@ def buildRuntime(settings: AppSettings) -> Runtime:
         llm=llm,
     )
     workbenchChat = WorkbenchChatService(store=store, taskManager=taskManager, llm=llm)
+    speech = SpeechService(settings)
     return Runtime(
         settings=settings,
         settingsService=settingsService,
@@ -126,4 +129,5 @@ def buildRuntime(settings: AppSettings) -> Runtime:
         reviewer=reviewer,
         taskManager=taskManager,
         workbenchChat=workbenchChat,
+        speech=speech,
     )

@@ -980,16 +980,6 @@ export function renderChatComposer({ sending = false, error = "" } = {}) {
         placeholder="用自然语言描述你的需求，可带 GitHub 仓库链接，例如：修复 https://github.com/pallets/click 的空输入缺陷"></textarea>
       <div class="chat-composer-foot">
         <div class="chat-composer-tools">
-          <button class="btn btn-ghost btn-icon" id="chatVoiceBtn" type="button"
-            data-action="toggle-chat-voice" aria-label="语音输入" title="语音输入" disabled>
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
-              <path d="M12 15.2a3.2 3.2 0 0 0 3.2-3.2V6a3.2 3.2 0 1 0-6.4 0v6a3.2 3.2 0 0 0 3.2 3.2z"
-                fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
-              <path d="M6.5 11.2a5.5 5.5 0 0 0 11 0M12 16.7v3.3" fill="none" stroke="currentColor"
-                stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
-            </svg>
-            <span class="chat-voice-label">语音</span>
-          </button>
           <button class="btn btn-ghost btn-icon" id="chatAttachBtn" type="button"
             data-action="chat-attach" aria-label="添加附件" title="添加附件">
             <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
@@ -1003,6 +993,16 @@ export function renderChatComposer({ sending = false, error = "" } = {}) {
         </div>
         <span class="chat-hint">Enter 发送 · Shift+Enter 换行 · 自动识别「代码修改 / 只读审查」</span>
         <span class="counter" id="chatCharCount">0 / 2000</span>
+        <button class="btn btn-ghost btn-icon" id="chatVoiceBtn" type="button"
+          data-action="toggle-chat-voice" aria-label="语音输入" title="语音输入" disabled>
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+            <path d="M12 15.2a3.2 3.2 0 0 0 3.2-3.2V6a3.2 3.2 0 1 0-6.4 0v6a3.2 3.2 0 0 0 3.2 3.2z"
+              fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
+            <path d="M6.5 11.2a5.5 5.5 0 0 0 11 0M12 16.7v3.3" fill="none" stroke="currentColor"
+              stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+          <span class="chat-voice-label">语音</span>
+        </button>
         <button class="btn btn-primary" id="chatSendBtn" type="button" data-action="send-chat" ${sending ? "disabled" : ""}>${sending ? "执行中…" : "发送"}</button>
       </div>
       <div class="form-error hidden" id="chatError">${escapeHtml(error || "")}</div>

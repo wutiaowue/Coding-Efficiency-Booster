@@ -192,3 +192,11 @@ class ChatMessageRequest(BaseModel):
 
     content: str = Field(min_length=1, max_length=2000)
     attachments: list[AiAttachmentPayload] = Field(default_factory=list, max_length=5)
+
+
+class SpeechTranscriptRequest(BaseModel):
+    """语音转写请求：浏览器编码后的 16kHz 单声道 WAV（base64）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    audio_base64: str = Field(min_length=64, max_length=4 * 1024 * 1024)

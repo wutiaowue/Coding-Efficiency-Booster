@@ -133,43 +133,66 @@ test("拖拽与文件选择均进入同一附件处理入口", () => {
   assert.ok(appSource.includes("addChatFiles(input.files)"));
 });
 
-test("浏览器支持语音识别时启用按钮，不支持时禁用并提示", () => {
+test("语音按钮位于发送按钮之前，录音能力检测不依赖 Web Speech API", () => {
+  const html = renderChatComposer({ sending: false });
+  const voiceIndex = html.indexOf('id="chatVoiceBtn"');
+  const sendIndex = html.indexOf('id="chatSendBtn"');
+  assert.ok(voiceIndex > 0 && sendIndex > 0);
+  assert.ok(voiceIndex < sendIndex, "语音按钮应在发送按钮之前");
+  assert.ok(!html.includes("SpeechRecognition"));
+
+  const supportedSource = sliceBetween(
+    voiceSection,
+    "function chatVoiceSupported",
+    "function updateChatVoiceButton",
+  );
+  assert.ok(supportedSource.includes("navigator.mediaDevices?.getUserMedia"));
+  assert.ok(supportedSource.includes("AudioContext"));
+});
+
+test("录音状态提示：录音中 / 识别中 / 空闲", () => {
   const updateSource = sliceBetween(
     voiceSection,
     "function updateChatVoiceButton",
-    "function applyChatVoiceInterim",
+    "function encodeWav",
   );
-  assert.ok(updateSource.includes("button.disabled = true;"));
-  assert.ok(updateSource.includes("当前浏览器不支持语音识别"));
-  assert.ok(updateSource.includes("button.disabled = false;"));
+  assert.ok(updateSource.includes("当前浏览器不支持录音"));
+  assert.ok(updateSource.includes("正在识别语音…"));
+  assert.ok(updateSource.includes("录音中…"));
+  assert.ok(updateSource.includes("停止录音并识别"));
+  assert.ok(updateSource.includes("button.disabled = voice.transcribing;"));
 });
 
-test("语音识别：兼容前缀 API、中文连续识别与 10 秒超时", () => {
-  assert.ok(voiceSection.includes("window.SpeechRecognition || window.webkitSpeechRecognition"));
-  assert.ok(voiceSection.includes('recognition.lang = "zh-CN";'));
-  assert.ok(voiceSection.includes("recognition.continuous = true;"));
-  assert.ok(voiceSection.includes("recognition.interimResults = true;"));
-  assert.ok(voiceSection.includes("}, 10000);"));
+test("录音使用 Web Audio 采集并编码为 16bit PCM WAV", () => {
+  assert.ok(voiceSection.includes("createMediaStreamSource"));
+  assert.ok(voiceSection.includes("createScriptProcessor"));
+  assert.ok(voiceSection.includes("function encodeWav"));
+  assert.ok(voiceSection.includes('writeString(0, "RIFF")'));
+  assert.ok(voiceSection.includes('writeString(8, "WAVE")'));
+  assert.ok(voiceSection.includes("view.setUint32(24, sampleRate, true);"));
+  assert.ok(voiceSection.includes("view.setUint16(34, 16, true);"));
 });
 
-test("语音识别结果回填输入框并支持连续输入与结果修正", () => {
-  assert.ok(voiceSection.includes("voice.baseText"));
-  assert.ok(voiceSection.includes("result.isFinal"));
-  assert.ok(voiceSection.includes("applyChatVoiceInterim(interim)"));
-  assert.ok(
-    voiceSection.includes('input.value = `${base}${base && text ? " " : ""}${text}`.slice(0, 2000)'),
-  );
+test("录音结束后调用后端转写并把结果追加到输入框", () => {
+  assert.ok(voiceSection.includes("api.transcribeSpeech(base64FromBytes(wav))"));
+  assert.ok(voiceSection.includes('const text = String(payload?.data?.text || "").trim();'));
+  assert.ok(voiceSection.includes("input.dispatchEvent(new Event(\"input\", { bubbles: true }))"));
+  assert.ok(voiceSection.includes("语音已转写"));
 });
 
-test("语音错误码映射为用户可读提示", () => {
-  for (const code of ["not-allowed", "service-not-allowed", "no-speech", "audio-capture"]) {
-    assert.ok(voiceSection.includes(`"${code}"`), `缺少错误码 ${code}`);
-  }
-  assert.ok(voiceSection.includes("network:"), "缺少错误码 network");
+test("录音异常场景给出可读提示并释放麦克风", () => {
+  assert.ok(voiceSection.includes("NotAllowedError"));
   assert.ok(voiceSection.includes("麦克风权限被拒绝，请在浏览器设置中允许"));
-  assert.ok(voiceSection.includes("未检测到语音，请重试"));
-  assert.ok(voiceSection.includes("未找到麦克风设备"));
-  assert.ok(voiceSection.includes("语音识别网络异常，请重试"));
+  assert.ok(voiceSection.includes("未找到可用的麦克风设备"));
+  assert.ok(voiceSection.includes("录音过短，请说话后再结束"));
+  assert.ok(voiceSection.includes("录音已达 60 秒上限，已自动结束"));
+  assert.ok(voiceSection.includes("track.stop()"));
+  assert.ok(voiceSection.includes("voice.context.close()"));
+});
+
+test("转写失败时展示后端返回的错误信息", () => {
+  assert.ok(voiceSection.includes('showToast(error.message || "语音识别失败，请重试", "error")'));
+  assert.ok(voiceSection.includes("voice.transcribing = false;"));
 });
 
 test("发送消息时仅携带已完成附件，成功后清空附件列表", () => {

@@ -1,4 +1,4 @@
-﻿import { api, ApiError, streamAiChat } from "./api.js?v=20261213-35";
+﻿import { api, ApiError, streamAiChat } from "./api.js?v=20261213-36";
 import { initTheme } from "./theme.js?v=20261213-21";
 import { TaskStreamManager } from "./stream.js?v=20261213-21";
 import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-21";
@@ -27,7 +27,7 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-44";
+} from "./render.js?v=20261213-45";
 
 const state = {
   sessions: [],
@@ -98,7 +98,15 @@ const state = {
     voice: {
       supported: false,
       listening: false,
+      transcribing: false,
       error: "",
+      stream: null,
+      context: null,
+      source: null,
+      processor: null,
+      chunks: [],
+      sampleRate: 16000,
+      timer: null,
     },
   },
   recommendPreview: {
@@ -137,8 +145,6 @@ let renameSessionId = null;
 let renameKind = "session";
 let projectCard = null;
 let recommendPreviewCard = null;
-let chatRecognition = null;
-let chatRecognitionTimer = null;
 const refreshTimers = new Map();
 
 const streams = new TaskStreamManager({
@@ -2059,7 +2065,10 @@ function renderChatAttachments() {
 /* ---------------- 工作台语音输入 ---------------- */
 
 function chatVoiceSupported() {
-  return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  return Boolean(
+    navigator.mediaDevices?.getUserMedia &&
+      (window.AudioContext || window.webkitAudioContext),
+  );
 }
 
 function updateChatVoiceButton() {
@@ -2069,127 +2078,187 @@ function updateChatVoiceButton() {
   const voice = state.chat.voice;
   if (!voice.supported) {
     button.disabled = true;
-    button.title = "当前浏览器不支持语音识别";
+    button.title = "当前浏览器不支持录音，请使用 Chrome 或 Edge";
     if (label) label.textContent = "语音";
     return;
   }
-  button.disabled = false;
+  button.disabled = voice.transcribing;
   button.classList.toggle("is-listening", voice.listening);
-  button.title = voice.listening ? "停止语音输入" : "语音输入";
+  if (voice.transcribing) {
+    button.title = "正在识别语音…";
+    if (label) label.textContent = "识别中…";
+    return;
+  }
+  button.title = voice.listening ? "停止录音并识别" : "语音输入";
   if (label) label.textContent = voice.listening ? "录音中…" : "语音";
 }
 
-function applyChatVoiceInterim(text) {
-  const input = document.getElementById("chatInput");
-  if (!input) return;
-  const base = state.chat.voice.baseText || "";
-  input.value = `${base}${base && text ? " " : ""}${text}`.slice(0, 2000);
+/** 把浮点音频采样编码为 16kHz 单声道 16bit PCM WAV。 */
+function encodeWav(samples, sampleRate) {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const writeString = (offset, text) => {
+    for (let index = 0; index < text.length; index += 1) {
+      view.setUint8(offset + index, text.charCodeAt(index));
+    }
+  };
+  writeString(0, "RIFF");
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeString(8, "WAVE");
+  writeString(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeString(36, "data");
+  view.setUint32(40, samples.length * 2, true);
+  let offset = 44;
+  for (let index = 0; index < samples.length; index += 1) {
+    const value = Math.max(-1, Math.min(1, samples[index]));
+    view.setInt16(offset, value < 0 ? value * 0x8000 : value * 0x7fff, true);
+    offset += 2;
+  }
+  return new Uint8Array(buffer);
 }
 
-function stopChatVoice({ showHint = true } = {}) {
+function base64FromBytes(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
+
+function stopChatVoiceStream() {
   const voice = state.chat.voice;
-  if (chatRecognitionTimer) {
-    clearTimeout(chatRecognitionTimer);
-    chatRecognitionTimer = null;
+  if (voice.timer) {
+    clearTimeout(voice.timer);
+    voice.timer = null;
   }
-  if (chatRecognition) {
+  if (voice.source) {
     try {
-      chatRecognition.onend = null;
-      chatRecognition.onerror = null;
-      chatRecognition.onresult = null;
-      chatRecognition.stop();
+      voice.source.disconnect();
     } catch (error) {
-      /* 已停止时忽略 */
+      /* 已断开时忽略 */
     }
+    voice.source = null;
   }
-  chatRecognition = null;
+  if (voice.processor) {
+    try {
+      voice.processor.disconnect();
+    } catch (error) {
+      /* 已断开时忽略 */
+    }
+    voice.processor = null;
+  }
+  if (voice.stream) {
+    voice.stream.getTracks().forEach((track) => track.stop());
+    voice.stream = null;
+  }
+  if (voice.context) {
+    voice.context.close().catch(() => {});
+    voice.context = null;
+  }
+}
+
+/** 停止录音并把采集到的音频提交后端转写，结果追加到输入框。 */
+async function stopChatVoice({ showHint = true } = {}) {
+  const voice = state.chat.voice;
+  if (!voice.listening) return;
+  const chunks = voice.chunks || [];
+  voice.chunks = [];
   voice.listening = false;
-  voice.error = "";
+  stopChatVoiceStream();
   updateChatVoiceButton();
-  if (showHint) showToast("语音输入已结束", "ok");
+
+  const total = chunks.reduce((sum, item) => sum + item.length, 0);
+  if (total < 1600) {
+    if (showHint) showToast("录音过短，请说话后再结束", "error");
+    return;
+  }
+  const samples = new Float32Array(total);
+  let offset = 0;
+  for (const item of chunks) {
+    samples.set(item, offset);
+    offset += item.length;
+  }
+  const wav = encodeWav(samples, voice.sampleRate || 16000);
+
+  voice.transcribing = true;
+  updateChatVoiceButton();
+  try {
+    const payload = await api.transcribeSpeech(base64FromBytes(wav));
+    const text = String(payload?.data?.text || "").trim();
+    if (!text) {
+      showToast("未识别到语音内容，请重试", "error");
+      return;
+    }
+    const input = document.getElementById("chatInput");
+    if (input) {
+      const base = input.value.trim();
+      input.value = `${base}${base ? " " : ""}${text}`.slice(0, 2000);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (showHint) showToast("语音已转写", "ok");
+  } catch (error) {
+    showToast(error.message || "语音识别失败，请重试", "error");
+  } finally {
+    voice.transcribing = false;
+    updateChatVoiceButton();
+  }
 }
 
 async function toggleChatVoice() {
   const voice = state.chat.voice;
   if (!voice.supported) {
-    showToast("当前浏览器不支持语音识别，请使用 Chrome 或 Edge", "error");
+    showToast("当前浏览器不支持录音，请使用 Chrome 或 Edge", "error");
     return;
   }
+  if (voice.transcribing) return;
   if (voice.listening) {
-    stopChatVoice();
+    await stopChatVoice();
     return;
   }
-  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const recognition = new Recognition();
-  recognition.lang = "zh-CN";
-  recognition.continuous = true;
-  recognition.interimResults = true;
-  chatRecognition = recognition;
-  const input = document.getElementById("chatInput");
-  voice.baseText = (input?.value || "").trim();
-
-  recognition.onstart = () => {
-    voice.listening = true;
-    voice.error = "";
-    updateChatVoiceButton();
-    chatRecognitionTimer = setTimeout(() => {
-      stopChatVoice({ showHint: false });
-      showToast("语音识别超时，请重试", "error");
-    }, 10000);
-  };
-  recognition.onresult = (event) => {
-    if (chatRecognitionTimer) {
-      clearTimeout(chatRecognitionTimer);
-      chatRecognitionTimer = setTimeout(() => {
-        stopChatVoice({ showHint: false });
-        showToast("语音识别超时，请重试", "error");
-      }, 10000);
-    }
-    let interim = "";
-    let finalText = "";
-    for (let index = event.resultIndex; index < event.results.length; index += 1) {
-      const result = event.results[index];
-      if (result.isFinal) finalText += result[0].transcript;
-      else interim += result[0].transcript;
-    }
-    if (finalText) {
-      const base = voice.baseText || "";
-      voice.baseText = `${base}${base && finalText ? " " : ""}${finalText}`.trim();
-      voice.finalText = voice.baseText;
-      applyChatVoiceInterim("");
-    }
-    if (interim) {
-      applyChatVoiceInterim(interim);
-    }
-  };
-  recognition.onend = () => {
-    voice.listening = false;
-    updateChatVoiceButton();
-    if (chatRecognitionTimer) {
-      clearTimeout(chatRecognitionTimer);
-      chatRecognitionTimer = null;
-    }
-    chatRecognition = null;
-  };
-  recognition.onerror = (event) => {
-    const messages = {
-      "not-allowed": "麦克风权限被拒绝，请在浏览器设置中允许",
-      "service-not-allowed": "语音识别服务不可用，请检查浏览器设置",
-      "no-speech": "未检测到语音，请重试",
-      network: "语音识别网络异常，请重试",
-      "audio-capture": "未找到麦克风设备",
-      aborted: "",
-    };
-    const message = messages[event.error] ?? "语音识别失败，请重试";
-    stopChatVoice({ showHint: false });
-    if (message) showToast(message, "error");
-  };
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  let stream;
   try {
-    recognition.start();
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (error) {
-    stopChatVoice({ showHint: false });
-    showToast("语音识别启动失败，请重试", "error");
+    const denied = error?.name === "NotAllowedError" || error?.name === "SecurityError";
+    showToast(
+      denied ? "麦克风权限被拒绝，请在浏览器设置中允许" : "未找到可用的麦克风设备",
+      "error",
+    );
+    return;
   }
+  const context = new AudioContextClass();
+  const source = context.createMediaStreamSource(stream);
+  const processor = context.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  processor.onaudioprocess = (event) => {
+    chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+  };
+  source.connect(processor);
+  processor.connect(context.destination);
+
+  voice.stream = stream;
+  voice.context = context;
+  voice.source = source;
+  voice.processor = processor;
+  voice.chunks = chunks;
+  voice.sampleRate = context.sampleRate;
+  voice.listening = true;
+  updateChatVoiceButton();
+  showToast("正在录音，再次点击结束", "ok");
+  // 单次录音上限 60 秒，避免内存与请求体过大
+  voice.timer = setTimeout(() => {
+    stopChatVoice({ showHint: false });
+    showToast("录音已达 60 秒上限，已自动结束", "ok");
+  }, 60000);
 }
 
 async function loadChatMessages(sessionId) {

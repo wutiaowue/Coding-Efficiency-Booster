@@ -68,6 +68,8 @@ export const api = {
     request("POST", `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
       body: { content, attachments },
     }),
+  transcribeSpeech: (audioBase64) =>
+    request("POST", "/api/v1/speech/transcriptions", { body: { audio_base64: audioBase64 } }),
   setSessionPinned: (sessionId, pinned) =>
     request("PATCH", `/api/v1/sessions/${encodeURIComponent(sessionId)}`, {
       body: { pinned },

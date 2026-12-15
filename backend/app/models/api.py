@@ -528,3 +528,12 @@ class ChatSendData(BaseModel):
 class ChatSendResponse(BaseModel):
     data: ChatSendData
     trace_id: str
+
+
+class SpeechTranscriptData(BaseModel):
+    text: str
+
+
+class SpeechTranscriptResponse(BaseModel):
+    data: SpeechTranscriptData
+    trace_id: str

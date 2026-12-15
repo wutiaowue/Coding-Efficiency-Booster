@@ -18,6 +18,8 @@ tags:
     description: 会话与草稿
   - name: Tasks
     description: 任务与 SSE 事件
+  - name: Speech
+    description: 工作台输入框语音转写
   - name: Recommendations
     description: 基于历史项目的个性化项目推荐
 
@@ -427,6 +429,50 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/speech/transcriptions:
+    post:
+      tags: [Speech]
+      summary: 语音转写
+      description: |
+        接收浏览器用 Web Audio 采集并编码的 16kHz 单声道 16bit WAV（base64），
+        由后端代理调用硅基流动 /audio/transcriptions 返回识别文本。
+        不落盘音频、不写数据库；不依赖浏览器 Web Speech API。
+      operationId: createSpeechTranscript
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SpeechTranscriptRequest"
+      responses:
+        "200":
+          description: 识别成功
+          headers:
+            X-Trace-Id:
+              $ref: "#/components/headers/XTraceId"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpeechTranscriptResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -1323,6 +1369,40 @@ components:
                 details:
                   docker: unavailable
                   deepseek: configured
+                trace_id: trc_01H
+    PayloadTooLarge:
+      description: 请求体超过上限
+      headers:
+        X-Trace-Id:
+          $ref: "#/components/headers/XTraceId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            speechTooLarge:
+              summary: 录音过长
+              value:
+                code: SPEECH_TOO_LARGE
+                message: 录音过长，请缩短后重试
+                details: null
+                trace_id: trc_01H
+    GatewayTimeout:
+      description: 上游服务超时
+      headers:
+        X-Trace-Id:
+          $ref: "#/components/headers/XTraceId"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            speechTimeout:
+              summary: 语音识别超时
+              value:
+                code: SPEECH_TIMEOUT
+                message: 语音识别超时，请重试
+                details: null
                 trace_id: trc_01H
     InternalError:
       description: 未预期异常
@@ -2765,6 +2845,34 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/ChatSendData"
+        trace_id:
+          type: string
+
+    SpeechTranscriptRequest:
+      type: object
+      required: [audio_base64]
+      properties:
+        audio_base64:
+          type: string
+          minLength: 64
+          maxLength: 4194304
+          description: 16kHz 单声道 16bit WAV 音频的 base64 编码（不含 data URL 前缀）
+          example: UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=
+
+    SpeechTranscriptData:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          example: 修复空输入缺陷
+
+    SpeechTranscriptResponse:
+      type: object
+      required: [data, trace_id]
+      properties:
+        data:
+          $ref: "#/components/schemas/SpeechTranscriptData"
         trace_id:
           type: string
 

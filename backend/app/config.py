@@ -83,6 +83,12 @@ class AppSettings(BaseSettings):
     siliconflow_model: str = "Qwen/Qwen3-8B"
     siliconflow_timeout_sec: int = Field(default=45, ge=5, le=120)
 
+    # 语音转写：复用 SILICONFLOW_API_KEY / SILICONFLOW_BASE_URL，
+    # 浏览器录音编码为 16kHz 单声道 WAV 后提交，由后端代理调用 /audio/transcriptions
+    speech_model: str = "FunAudioLLM/SenseVoiceSmall"
+    speech_timeout_sec: int = Field(default=60, ge=10, le=180)
+    speech_max_audio_bytes: int = Field(default=3 * 1024 * 1024, ge=64 * 1024, le=8 * 1024 * 1024)
+
     # AI 对话（「项目展示」右侧面板）：默认复用 DeepSeek（deepseek-flash），
     # 通过 AI_CHAT_PROVIDER / AI_CHAT_MODEL 可切换其他 OpenAI 兼容模型
     ai_chat_provider: str = "deepseek"

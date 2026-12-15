@@ -3112,6 +3112,8 @@ pre.code.small { max-height: 230px; font-size: 11px; }
 .btn-icon svg { flex: 0 0 auto; }
 .chat-voice-label,
 .chat-attach-label { font-size: 11px; }
+#chatVoiceBtn { margin-left: 2px; }
+#chatVoiceBtn:disabled { opacity: 0.5; cursor: not-allowed; }
 #chatVoiceBtn.is-listening {
   color: var(--accent-strong);
   background: var(--accent-soft);

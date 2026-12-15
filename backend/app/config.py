@@ -35,6 +35,7 @@ class AppSettings(BaseSettings):
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = "deepseek-flash"
+    deepseek_fallback_models: str = "deepseek-v4-pro"
     deepseek_timeout_sec: int = 120
 
     app_host: str = "127.0.0.1"
@@ -77,17 +78,34 @@ class AppSettings(BaseSettings):
     recommend_cache_ttl_sec: int = Field(default=600, ge=0, le=86400)
     recommend_query_limit: int = Field(default=3, ge=1, le=5)
 
-    # 硅基流动（OpenAI 兼容）：用于仓库「项目总结」，未配置则降级为元数据摘要
+    # 硅基流动（OpenAI 兼容）：仅 AI 对话的可选 provider 使用
     siliconflow_api_key: str = ""
     siliconflow_base_url: str = "https://api.siliconflow.cn/v1"
     siliconflow_model: str = "Qwen/Qwen3-8B"
     siliconflow_timeout_sec: int = Field(default=45, ge=5, le=120)
 
-    # 语音转写：复用 SILICONFLOW_API_KEY / SILICONFLOW_BASE_URL，
-    # 浏览器录音编码为 16kHz 单声道 WAV 后提交，由后端代理调用 /audio/transcriptions
-    speech_model: str = "FunAudioLLM/SenseVoiceSmall"
+    # 阿里云百炼（DashScope，OpenAI 兼容）：仅用于语音转写；
+    # 未配置时语音转写返回未配置提示。项目总结已改用 DeepSeek。
+    dashscope_api_key: str = ""
+    dashscope_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    dashscope_timeout_sec: int = Field(default=60, ge=5, le=180)
+
+    # 语音转写：复用 DASHSCOPE_API_KEY / DASHSCOPE_BASE_URL，
+    # 浏览器录音编码为 16kHz 单声道 WAV 后提交，由后端代理调用 chat/completions 的 input_audio
+    # 模型候选：按顺序尝试，额度不足/不可用时自动切到下一个（逗号分隔）
+    speech_model: str = "qwen3-asr-flash"
+    speech_fallback_models: str = ""
     speech_timeout_sec: int = Field(default=60, ge=10, le=180)
     speech_max_audio_bytes: int = Field(default=3 * 1024 * 1024, ge=64 * 1024, le=8 * 1024 * 1024)
+
+    # 流式语音转写：浏览器持续推送 16kHz 单声道 PCM，后端边识别边回传
+    # 默认用本地 sherpa-onnx 离线识别（不依赖 API 余额）；设为 cloud 则走百炼实时 ASR
+    speech_engine: str = "local"
+    speech_local_model_dir: str = "./data/models"
+    speech_local_threads: int = Field(default=2, ge=1, le=8)
+    speech_realtime_model: str = "qwen3-asr-flash-realtime"
+    speech_realtime_url: str = "wss://dashscope.aliyuncs.com/api-ws/v1/realtime"
+    speech_realtime_timeout_sec: int = Field(default=120, ge=10, le=600)
 
     # AI 对话（「项目展示」右侧面板）：默认复用 DeepSeek（deepseek-flash），
     # 通过 AI_CHAT_PROVIDER / AI_CHAT_MODEL 可切换其他 OpenAI 兼容模型

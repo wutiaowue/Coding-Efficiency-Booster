@@ -39,8 +39,9 @@
 
 - 独立文件上传接口、真实网络上传进度。
 - 附件参与任务需求解析或意图路由。
-- 语音识别的服务端转写。
 - 修改现有任务创建、问答、收藏逻辑。
+
+> 变更说明（2026-12-15）：原「不包含语音识别的服务端转写」已作废——Web Speech API 在国内不可用，现改为浏览器录音 + 后端代理转写（见 4.2）。
 
 ## 4. 前端设计
 
@@ -50,7 +51,7 @@
 
 ```text
 attachments: []
-voice: { supported, listening, error }
+voice: { supported, listening, transcribing, error, stream, context, source, processor, chunks, sampleRate, timer }
 ```
 
 附件对象：
@@ -61,22 +62,27 @@ voice: { supported, listening, error }
 
 ### 4.2 语音识别
 
-- 按钮位于 `chat-composer-foot` 左侧，图标风格与现有按钮一致。
-- 能力检测：存在 `window.SpeechRecognition || window.webkitSpeechRecognition` 且为 http(s) 页面时可用。
+> 实现变更（2026-12-15）：原方案的浏览器 `SpeechRecognition`（Web Speech API）依赖 Google 语音后端，国内网络不可用，已改为「浏览器 Web Audio 录音 + 后端流式转写」。下方为当前实现。
+
+- **两个输入框共用同一套语音控制器**：工作台 `#chatInput`（`#chatVoiceBtn`）与「问 AI」面板 `#aiInput`（`#aiVoiceBtn`）都通过 `createVoiceController()` 创建，仅目标输入框与最大长度不同。
+- 按钮位于输入框脚部；工作台语音按钮在发送按钮左侧。
+- 能力检测：存在 `navigator.mediaDevices.getUserMedia` 且存在 `window.AudioContext || window.webkitAudioContext` 时可用；否则按钮禁用并提示「当前浏览器不支持录音，请使用 Chrome 或 Edge」。
+- **流式识别（边说边出字）**：录音期间通过 WebSocket `/api/v1/speech/stream` 持续推送 16kHz 单声道 16bit PCM。后端识别引擎由 `SPEECH_ENGINE` 决定：
+  - `local`（默认）：本地 sherpa-onnx 离线识别（流式 Zipformer CTC 中文模型，约 20MB，首次使用自动下载到 `SPEECH_LOCAL_MODEL_DIR`）。CPU 推理，不依赖任何云端 API 与账户余额；推理放到线程池执行以免阻塞事件循环。
+  - `cloud`：阿里云百炼实时 ASR（`qwen3-asr-flash-realtime`，`server_vad` 自动断句），需要 `DASHSCOPE_API_KEY` 与账户余额。
+
+  收到 `partial` 帧即实时覆盖输入框中的「实时区」，收到 `final` 帧把该句并入「已定稿区」。`stop` 之后服务端主动关闭连接，保证前端按钮状态一定复位。
+- 输入框内容 = 录音开始时的已有文本（`committed`）+ 当前识别文本（`liveText`），因此不会覆盖用户已输入的内容。
 - 状态：
-  - `idle`：点击启动
-  - `listening`：录音中，按钮高亮并显示“录音中”
-  - `recognizing`：识别中，输入框实时显示中间结果
-  - `done`：识别完成，最终结果追加到输入框
-  - `error`：失败提示，不写入结果
-- 结果处理：
-  - `interimResults` 实时回填到输入框末尾，不打断手动编辑的稳定性（连续识别期间允许用户继续输入，最终结果追加）。
-  - 最终结果按需加空格追加到现有文本末尾。
+  - `idle`：点击开始录音
+  - `listening`：录音中，按钮高亮并显示「录音中…」，再次点击结束
+  - `transcribing`：已发送 `stop`、等待最终结果，按钮禁用并显示「识别中…」
 - 异常处理：
-  - `not-allowed`：toast“麦克风权限被拒绝，请在浏览器设置中允许”
-  - `no-speech`：toast“未检测到语音”
-  - `network` / `aborted` / `audio-capture`：toast 对应说明
-  - 10 秒无结果自动停止并提示“语音识别超时”
+  - `NotAllowedError` / `SecurityError`：toast「麦克风权限被拒绝，请在浏览器设置中允许」
+  - 无可用设备：toast「未找到可用的麦克风设备」
+  - 达到 60 秒上限：自动结束并 toast「录音已达 60 秒上限，已自动结束」
+  - 后端/上游错误：直接展示返回的 `message`
+- 资源释放：结束后统一 `track.stop()`、断开 `source`/`processor`、`context.close()`、关闭 WebSocket；收起「问 AI」面板时也会结束录音。
 
 ### 4.3 附件上传
 
@@ -145,13 +151,19 @@ file_base64: str | None（kind=document 必填，≤7MB）
 - `ChatMessageRequest` 附件校验：超 5 个、超大小、kind 与字段不匹配、非法 data_url 前缀。
 - 消息写入附件后 `listChatMessages` 能返回附件。
 - 历史库补列后写入附件不报错。
+- `SpeechService` 用 `httpx.MockTransport` 覆盖：成功取 `choices[0].message.content`、401 鉴权失败、403/`Arrearage` 欠费、空文本、音频过短；额度用尽自动切换备用模型。
+- 本地流式识别：用假识别器验证增量 `partial` 递增、重复文本不重发、`stop` 后必关闭、模型异常返回可读错误、非法 base64 帧被丢弃。
+- 云端流式识别：验证会话声明 `pcm` + 16000Hz + `server_vad`、欠费错误帧映射为中文提示。
+- `POST /api/v1/speech/transcriptions` 接口层：成功、非 WAV 400、非法 base64 400、缺幂等键 400、未配置 503。
+- `WS /api/v1/speech/stream`：未配置时回错误帧；上游 `partial`/`final` 事件正确转发；会话声明 `pcm` + 16000Hz + `server_vad`；音频帧与 `commit` 正确上行。
 
 ## 7. 验收标准
 
-1. Chrome/Edge 点击语音按钮可录音并回填文本；权限拒绝/无语音/超时给出提示。
+1. Chrome/Edge 点击语音按钮可录音，说话过程中输入框实时出现文字（不等结束才一次性输出）；权限拒绝给出提示。
 2. 不支持语音的浏览器中按钮禁用且有提示。
-3. 点击附件选择文件后显示 chip 与进度；超类型/超大小给出提示；可删除和取消。
-4. 拖拽文件到输入框可添加附件。
-5. 发送消息后，附件随消息保存并在用户气泡展示；刷新后仍可见。
-6. 窄屏与移动端按钮不溢出、不遮挡输入区。
-7. 后端全量 pytest 与前端 node --test 全部通过。
+3. 工作台与「问 AI」两个输入框的语音按钮行为一致。
+4. 点击附件选择文件后显示 chip 与进度；超类型/超大小给出提示；可删除和取消。
+5. 拖拽文件到输入框可添加附件。
+6. 发送消息后，附件随消息保存并在用户气泡展示；刷新后仍可见。
+7. 窄屏与移动端按钮不溢出、不遮挡输入区。
+8. 后端全量 pytest 与前端 node --test 全部通过。

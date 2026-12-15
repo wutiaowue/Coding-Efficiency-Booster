@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <title>编码提效助手</title>
-  <link rel="stylesheet" href="./styles.css?v=20261213-47" />
+  <link rel="stylesheet" href="./styles.css?v=20261215-49" />
 </head>
 <body>
   <div class="app-shell">
@@ -290,12 +290,22 @@
     <div class="ai-files hidden" id="aiFiles"></div>
 
     <div class="ai-compose">
-      <textarea id="aiInput" rows="3" maxlength="8000" placeholder="就当前项目提问；在页面中拖拽选中内容可自动引用…"></textarea>
+      <textarea id="aiInput" rows="3" maxlength="8000"></textarea>
       <div class="ai-compose-bar">
         <button class="ai-attach" id="aiAttachBtn" type="button" title="上传文件：文本、代码、Word 文档、图片">＋ 附件</button>
         <input type="file" id="aiFileInput" multiple hidden
           accept=".txt,.md,.markdown,.json,.csv,.yaml,.yml,.log,.xml,.html,.py,.js,.ts,.jsx,.tsx,.vue,.java,.go,.rs,.c,.cpp,.h,.cs,.php,.rb,.kt,.swift,.sh,.sql,.ini,.toml,.cfg,.docx,.png,.jpg,.jpeg,.webp,.gif" />
-        <span class="ai-compose-hint" id="aiComposeHint">Enter 发送 · Shift+Enter 换行</span>
+        <span class="ai-compose-hint" id="aiComposeHint"></span>
+        <button class="ai-voice" id="aiVoiceBtn" type="button" data-action="toggle-ai-voice"
+          aria-label="语音输入" title="语音输入" disabled>
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false">
+            <path d="M12 15.2a3.2 3.2 0 0 0 3.2-3.2V6a3.2 3.2 0 1 0-6.4 0v6a3.2 3.2 0 0 0 3.2 3.2z"
+              fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
+            <path d="M6.5 11.2a5.5 5.5 0 0 0 11 0M12 16.7v3.3" fill="none" stroke="currentColor"
+              stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
+          </svg>
+          <span class="ai-voice-label">语音</span>
+        </button>
         <button class="ai-send" id="aiSendBtn" type="button">发送</button>
       </div>
     </div>
@@ -336,6 +346,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/app.js?v=20261213-54"></script>
+  <script type="module" src="./js/app.js?v=20261215-55"></script>
 </body>
 </html>

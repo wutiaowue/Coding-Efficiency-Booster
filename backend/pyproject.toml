@@ -10,6 +10,9 @@ dependencies = [
     "pydantic-settings>=2.3.0,<3.0.0",
     "openai>=1.40.0,<2.0.0",
     "docker>=7.1.0,<8.0.0",
+    "websockets>=13.0",
+    # 本地离线语音识别（流式 Zipformer CTC 中文模型，CPU 推理，不依赖云端 API）
+    "sherpa-onnx>=1.10.0",
 ]
 
 [dependency-groups]

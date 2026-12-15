@@ -22,6 +22,7 @@ from app.api import (
     sessions,
     settings,
     speech,
+    speech_stream,
     sse,
     system,
     tasks,
@@ -150,6 +151,7 @@ app.include_router(ai.router)
 app.include_router(sessions.router)
 app.include_router(chat.router)
 app.include_router(speech.router)
+app.include_router(speech_stream.router)
 app.include_router(tasks.router)
 app.include_router(sse.router)
 

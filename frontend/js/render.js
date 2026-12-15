@@ -991,7 +991,6 @@ export function renderChatComposer({ sending = false, error = "" } = {}) {
           <input id="chatFileInput" type="file" multiple class="hidden"
             aria-hidden="true" tabindex="-1" />
         </div>
-        <span class="chat-hint">Enter 发送 · Shift+Enter 换行 · 自动识别「代码修改 / 只读审查」</span>
         <span class="counter" id="chatCharCount">0 / 2000</span>
         <button class="btn btn-ghost btn-icon" id="chatVoiceBtn" type="button"
           data-action="toggle-chat-voice" aria-label="语音输入" title="语音输入" disabled>

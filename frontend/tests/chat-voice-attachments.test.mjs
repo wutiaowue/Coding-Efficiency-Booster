@@ -22,11 +22,11 @@ function sliceBetween(source, startMarker, endMarker) {
 const attachmentSection = sliceBetween(
   appSource,
   "/* ---------------- 工作台对话 ---------------- */",
-  "/* ---------------- 工作台语音输入 ---------------- */",
+  "/* ---------------- 语音输入（工作台 / 问 AI 共用） ---------------- */",
 );
 const voiceSection = sliceBetween(
   appSource,
-  "/* ---------------- 工作台语音输入 ---------------- */",
+  "/* ---------------- 语音输入（工作台 / 问 AI 共用） ---------------- */",
   "async function loadChatMessages",
 );
 const sendSection = sliceBetween(
@@ -48,6 +48,13 @@ test("输入框渲染语音/附件按钮、隐藏文件选择器与附件容器"
   assert.ok(html.includes('id="chatFileInput" type="file" multiple'));
   // 语音按钮初始禁用，运行时检测到浏览器支持后由 updateChatVoiceButton 启用
   assert.ok(/id="chatVoiceBtn"[^>]*disabled/.test(html));
+});
+
+test("输入框脚部不再显示 Enter 提示文案", () => {
+  const html = renderChatComposer({ sending: false });
+  assert.ok(!html.includes("chat-hint"));
+  assert.ok(!html.includes("Enter 发送"));
+  assert.ok(!html.includes("自动识别"));
 });
 
 test("用户消息气泡渲染附件缩略图/文件名并做 HTML 转义", () => {
@@ -143,56 +150,110 @@ test("语音按钮位于发送按钮之前，录音能力检测不依赖 Web Spe
 
   const supportedSource = sliceBetween(
     voiceSection,
-    "function chatVoiceSupported",
-    "function updateChatVoiceButton",
+    "function voiceSupported",
+    "/** 浮点采样转 16bit PCM",
   );
   assert.ok(supportedSource.includes("navigator.mediaDevices?.getUserMedia"));
   assert.ok(supportedSource.includes("AudioContext"));
 });
 
+test("语音输入走 WebSocket 流式转写，边录边出字", () => {
+  assert.ok(voiceSection.includes("/api/v1/speech/stream"));
+  assert.ok(voiceSection.includes("new WebSocket("));
+  assert.ok(voiceSection.includes('type: "audio"'));
+  assert.ok(voiceSection.includes('type: "stop"'));
+  // 增量文本实时写入输入框，而不是结束后一次性回填
+  assert.ok(voiceSection.includes('payload.type === "partial"'));
+  assert.ok(voiceSection.includes("voice.liveText = String(payload.text || \"\")"));
+  assert.ok(voiceSection.includes("writeValue(`${voice.committed}${voice.liveText}`)"));
+  assert.ok(voiceSection.includes('payload.type === "final"'));
+});
+
+test("录音音频编码为 16bit PCM 并按 16kHz 降采样", () => {
+  assert.ok(voiceSection.includes("function pcm16Base64"));
+  assert.ok(voiceSection.includes("view.setInt16(index * 2"));
+  assert.ok(voiceSection.includes("function downsampleTo16k"));
+  assert.ok(voiceSection.includes("sampleRate: 16000"));
+  assert.ok(voiceSection.includes("createScriptProcessor"));
+});
+
+test("工作台与问 AI 两个输入框共用同一套语音控制器", () => {
+  assert.ok(voiceSection.includes("function createVoiceController"));
+  assert.ok(voiceSection.includes('inputId: "chatInput"'));
+  assert.ok(voiceSection.includes('inputId: "aiInput"'));
+  assert.ok(voiceSection.includes('buttonId: "chatVoiceBtn"'));
+  assert.ok(voiceSection.includes('buttonId: "aiVoiceBtn"'));
+  assert.ok(appSource.includes('action === "toggle-ai-voice"'));
+  assert.ok(appSource.includes("await aiVoice.toggle()"));
+});
+
 test("录音状态提示：录音中 / 识别中 / 空闲", () => {
   const updateSource = sliceBetween(
     voiceSection,
-    "function updateChatVoiceButton",
-    "function encodeWav",
+    "function updateButton",
+    "function releaseMedia",
   );
   assert.ok(updateSource.includes("当前浏览器不支持录音"));
   assert.ok(updateSource.includes("正在识别语音…"));
   assert.ok(updateSource.includes("录音中…"));
-  assert.ok(updateSource.includes("停止录音并识别"));
-  assert.ok(updateSource.includes("button.disabled = voice.transcribing;"));
-});
-
-test("录音使用 Web Audio 采集并编码为 16bit PCM WAV", () => {
-  assert.ok(voiceSection.includes("createMediaStreamSource"));
-  assert.ok(voiceSection.includes("createScriptProcessor"));
-  assert.ok(voiceSection.includes("function encodeWav"));
-  assert.ok(voiceSection.includes('writeString(0, "RIFF")'));
-  assert.ok(voiceSection.includes('writeString(8, "WAVE")'));
-  assert.ok(voiceSection.includes("view.setUint32(24, sampleRate, true);"));
-  assert.ok(voiceSection.includes("view.setUint16(34, 16, true);"));
-});
-
-test("录音结束后调用后端转写并把结果追加到输入框", () => {
-  assert.ok(voiceSection.includes("api.transcribeSpeech(base64FromBytes(wav))"));
-  assert.ok(voiceSection.includes('const text = String(payload?.data?.text || "").trim();'));
-  assert.ok(voiceSection.includes("input.dispatchEvent(new Event(\"input\", { bubbles: true }))"));
-  assert.ok(voiceSection.includes("语音已转写"));
+  assert.ok(updateSource.includes("停止录音"));
+  assert.ok(updateSource.includes("button.disabled = Boolean(voice.transcribing);"));
 });
 
 test("录音异常场景给出可读提示并释放麦克风", () => {
   assert.ok(voiceSection.includes("NotAllowedError"));
   assert.ok(voiceSection.includes("麦克风权限被拒绝，请在浏览器设置中允许"));
   assert.ok(voiceSection.includes("未找到可用的麦克风设备"));
-  assert.ok(voiceSection.includes("录音过短，请说话后再结束"));
   assert.ok(voiceSection.includes("录音已达 60 秒上限，已自动结束"));
   assert.ok(voiceSection.includes("track.stop()"));
   assert.ok(voiceSection.includes("voice.context.close()"));
 });
 
 test("转写失败时展示后端返回的错误信息", () => {
-  assert.ok(voiceSection.includes('showToast(error.message || "语音识别失败，请重试", "error")'));
+  assert.ok(voiceSection.includes('payload.message || "语音识别失败，请重试"'));
   assert.ok(voiceSection.includes("voice.transcribing = false;"));
+});
+
+test("停止语音后按钮状态一定会复位，不会卡在识别中", () => {
+  const resetSource = sliceBetween(
+    voiceSection,
+    "function resetVoiceState",
+    "function stop",
+  );
+  // 兜底复位必须同时清掉 listening / transcribing 并恢复按钮
+  assert.ok(resetSource.includes("voice.listening = false;"));
+  assert.ok(resetSource.includes("voice.transcribing = false;"));
+  assert.ok(resetSource.includes("releaseMedia(voice);"));
+  assert.ok(resetSource.includes("closeSocket(voice);"));
+  assert.ok(resetSource.includes("updateButton();"));
+
+  const stopSource = sliceBetween(voiceSection, "function stop()", "async function start");
+  // 发送 stop 后启动 300ms 兜底定时器
+  assert.ok(stopSource.includes("voice.resetTimer = setTimeout(() => resetVoiceState(voice), 300);"));
+  // send 抛异常时立即复位，而不是把异常吞掉后停在识别中
+  assert.ok(stopSource.includes("resetVoiceState(voice);"));
+});
+
+test("socket 异常、错误帧与关闭都会复位按钮状态", () => {
+  const startSource = sliceBetween(voiceSection, "async function start()", "async function toggle");
+  // 三种回调都必须调用统一复位入口
+  const errorHandler = sliceBetween(startSource, 'if (payload.type === "error")', "};");
+  assert.ok(errorHandler.includes("resetVoiceState(voice);"));
+  const onerrorHandler = sliceBetween(startSource, "socket.onerror", "socket.onclose");
+  assert.ok(onerrorHandler.includes("resetVoiceState(voice);"));
+  const oncloseHandler = sliceBetween(startSource, "socket.onclose", "const context = new AudioContextClass");
+  assert.ok(oncloseHandler.includes("resetVoiceState(getState());"));
+});
+
+test("兜底定时器在资源释放时被清理，避免误复位后续录音", () => {
+  const releaseSource = sliceBetween(
+    voiceSection,
+    "function releaseMedia",
+    "function closeSocket",
+  );
+  assert.ok(releaseSource.includes("voice.resetTimer"));
+  assert.ok(releaseSource.includes("clearTimeout(voice.resetTimer);"));
+  assert.ok(releaseSource.includes("voice.resetTimer = null;"));
 });
 
 test("发送消息时仅携带已完成附件，成功后清空附件列表", () => {

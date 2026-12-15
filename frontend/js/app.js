@@ -27,7 +27,7 @@ import {
   renderRecommendProfile,
   renderSessionList,
   renderTasks,
-} from "./render.js?v=20261213-45";
+} from "./render.js?v=20261215-46";
 
 const state = {
   sessions: [],
@@ -64,6 +64,20 @@ const state = {
     quotes: [],
     attachments: [],
     lastPayload: null,
+    voice: {
+      supported: false,
+      listening: false,
+      transcribing: false,
+      socket: null,
+      stream: null,
+      context: null,
+      source: null,
+      processor: null,
+      committed: "",
+      liveText: "",
+      timer: null,
+      resetTimer: null,
+    },
   },
   aiHistory: {
     mode: "latest",
@@ -99,14 +113,15 @@ const state = {
       supported: false,
       listening: false,
       transcribing: false,
-      error: "",
+      socket: null,
       stream: null,
       context: null,
       source: null,
       processor: null,
-      chunks: [],
-      sampleRate: 16000,
+      committed: "",
+      liveText: "",
       timer: null,
+      resetTimer: null,
     },
   },
   recommendPreview: {
@@ -930,7 +945,12 @@ function setAiOpen(open) {
   const opener = document.getElementById("aiOpenBtn");
   if (opener) opener.classList.toggle("active", open);
   if (open) {
+    state.ai.voice.supported = voiceSupported();
+    updateAiVoiceButton();
     window.setTimeout(() => document.getElementById("aiInput")?.focus(), 240);
+  } else {
+    // 收起面板时结束录音，避免麦克风与连接被长时间占用
+    aiVoice.stop();
   }
 }
 
@@ -1333,7 +1353,7 @@ function updateAiComposeState() {
   button.textContent = streaming ? "停止" : "发送";
   button.classList.toggle("stop", streaming);
   const hint = document.getElementById("aiComposeHint");
-  if (hint) hint.textContent = streaming ? "生成中，可点击停止" : "Enter 发送 · Shift+Enter 换行";
+  if (hint) hint.textContent = streaming ? "生成中，可点击停止" : "";
 }
 
 async function sendAiMessage() {
@@ -2062,66 +2082,25 @@ function renderChatAttachments() {
     .join("");
 }
 
-/* ---------------- 工作台语音输入 ---------------- */
+/* ---------------- 语音输入（工作台 / 问 AI 共用） ---------------- */
 
-function chatVoiceSupported() {
+/** 浏览器是否具备录音能力（Web Audio + getUserMedia）。 */
+function voiceSupported() {
   return Boolean(
     navigator.mediaDevices?.getUserMedia &&
       (window.AudioContext || window.webkitAudioContext),
   );
 }
 
-function updateChatVoiceButton() {
-  const button = document.getElementById("chatVoiceBtn");
-  const label = button?.querySelector(".chat-voice-label");
-  if (!button) return;
-  const voice = state.chat.voice;
-  if (!voice.supported) {
-    button.disabled = true;
-    button.title = "当前浏览器不支持录音，请使用 Chrome 或 Edge";
-    if (label) label.textContent = "语音";
-    return;
-  }
-  button.disabled = voice.transcribing;
-  button.classList.toggle("is-listening", voice.listening);
-  if (voice.transcribing) {
-    button.title = "正在识别语音…";
-    if (label) label.textContent = "识别中…";
-    return;
-  }
-  button.title = voice.listening ? "停止录音并识别" : "语音输入";
-  if (label) label.textContent = voice.listening ? "录音中…" : "语音";
-}
-
-/** 把浮点音频采样编码为 16kHz 单声道 16bit PCM WAV。 */
-function encodeWav(samples, sampleRate) {
-  const buffer = new ArrayBuffer(44 + samples.length * 2);
+/** 浮点采样转 16bit PCM 并 base64 编码，供流式接口逐帧推送。 */
+function pcm16Base64(samples) {
+  const buffer = new ArrayBuffer(samples.length * 2);
   const view = new DataView(buffer);
-  const writeString = (offset, text) => {
-    for (let index = 0; index < text.length; index += 1) {
-      view.setUint8(offset + index, text.charCodeAt(index));
-    }
-  };
-  writeString(0, "RIFF");
-  view.setUint32(4, 36 + samples.length * 2, true);
-  writeString(8, "WAVE");
-  writeString(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeString(36, "data");
-  view.setUint32(40, samples.length * 2, true);
-  let offset = 44;
   for (let index = 0; index < samples.length; index += 1) {
     const value = Math.max(-1, Math.min(1, samples[index]));
-    view.setInt16(offset, value < 0 ? value * 0x8000 : value * 0x7fff, true);
-    offset += 2;
+    view.setInt16(index * 2, value < 0 ? value * 0x8000 : value * 0x7fff, true);
   }
-  return new Uint8Array(buffer);
+  return base64FromBytes(new Uint8Array(buffer));
 }
 
 function base64FromBytes(bytes) {
@@ -2133,132 +2112,269 @@ function base64FromBytes(bytes) {
   return btoa(binary);
 }
 
-function stopChatVoiceStream() {
-  const voice = state.chat.voice;
-  if (voice.timer) {
-    clearTimeout(voice.timer);
-    voice.timer = null;
+/** 线性降采样到 16kHz：浏览器若忽略 sampleRate 选项时兜底。 */
+function downsampleTo16k(samples, sampleRate) {
+  if (sampleRate === 16000) return samples;
+  const ratio = sampleRate / 16000;
+  const length = Math.floor(samples.length / ratio);
+  const output = new Float32Array(length);
+  for (let index = 0; index < length; index += 1) {
+    output[index] = samples[Math.floor(index * ratio)];
   }
-  if (voice.source) {
-    try {
-      voice.source.disconnect();
-    } catch (error) {
-      /* 已断开时忽略 */
-    }
-    voice.source = null;
-  }
-  if (voice.processor) {
-    try {
-      voice.processor.disconnect();
-    } catch (error) {
-      /* 已断开时忽略 */
-    }
-    voice.processor = null;
-  }
-  if (voice.stream) {
-    voice.stream.getTracks().forEach((track) => track.stop());
-    voice.stream = null;
-  }
-  if (voice.context) {
-    voice.context.close().catch(() => {});
-    voice.context = null;
-  }
+  return output;
 }
 
-/** 停止录音并把采集到的音频提交后端转写，结果追加到输入框。 */
-async function stopChatVoice({ showHint = true } = {}) {
-  const voice = state.chat.voice;
-  if (!voice.listening) return;
-  const chunks = voice.chunks || [];
-  voice.chunks = [];
-  voice.listening = false;
-  stopChatVoiceStream();
-  updateChatVoiceButton();
-
-  const total = chunks.reduce((sum, item) => sum + item.length, 0);
-  if (total < 1600) {
-    if (showHint) showToast("录音过短，请说话后再结束", "error");
-    return;
+/**
+ * 语音输入控制器：录音期间把 PCM 持续推给后端实时转写，边识别边写入输入框。
+ * 目标输入框在录音开始时记下已有文本作为「已定稿前缀」，识别结果实时覆盖其后部分。
+ */
+function createVoiceController({ inputId, buttonId, labelSelector, getState, maxChars }) {
+  function readInput() {
+    return document.getElementById(inputId);
   }
-  const samples = new Float32Array(total);
-  let offset = 0;
-  for (const item of chunks) {
-    samples.set(item, offset);
-    offset += item.length;
-  }
-  const wav = encodeWav(samples, voice.sampleRate || 16000);
 
-  voice.transcribing = true;
-  updateChatVoiceButton();
-  try {
-    const payload = await api.transcribeSpeech(base64FromBytes(wav));
-    const text = String(payload?.data?.text || "").trim();
-    if (!text) {
-      showToast("未识别到语音内容，请重试", "error");
+  function writeValue(text) {
+    const input = readInput();
+    if (!input) return;
+    input.value = text.slice(0, maxChars);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function updateButton() {
+    const button = document.getElementById(buttonId);
+    const label = button?.querySelector(labelSelector);
+    if (!button) return;
+    const voice = getState();
+    if (!voice.supported) {
+      button.disabled = true;
+      button.title = "当前浏览器不支持录音，请使用 Chrome 或 Edge";
+      if (label) label.textContent = "语音";
       return;
     }
-    const input = document.getElementById("chatInput");
-    if (input) {
-      const base = input.value.trim();
-      input.value = `${base}${base ? " " : ""}${text}`.slice(0, 2000);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
+    button.disabled = Boolean(voice.transcribing);
+    button.classList.toggle("is-listening", Boolean(voice.listening));
+    if (voice.transcribing) {
+      button.title = "正在识别语音…";
+      if (label) label.textContent = "识别中…";
+      return;
     }
-    if (showHint) showToast("语音已转写", "ok");
-  } catch (error) {
-    showToast(error.message || "语音识别失败，请重试", "error");
-  } finally {
-    voice.transcribing = false;
-    updateChatVoiceButton();
+    button.title = voice.listening ? "停止录音" : "语音输入";
+    if (label) label.textContent = voice.listening ? "录音中…" : "语音";
   }
+
+  function releaseMedia(voice) {
+    if (voice.timer) {
+      clearTimeout(voice.timer);
+      voice.timer = null;
+    }
+    if (voice.resetTimer) {
+      clearTimeout(voice.resetTimer);
+      voice.resetTimer = null;
+    }
+    if (voice.processor) {
+      try {
+        voice.processor.disconnect();
+      } catch (error) {
+        /* 已断开时忽略 */
+      }
+      voice.processor = null;
+    }
+    if (voice.source) {
+      try {
+        voice.source.disconnect();
+      } catch (error) {
+        /* 已断开时忽略 */
+      }
+      voice.source = null;
+    }
+    if (voice.stream) {
+      voice.stream.getTracks().forEach((track) => track.stop());
+      voice.stream = null;
+    }
+    if (voice.context) {
+      voice.context.close().catch(() => {});
+      voice.context = null;
+    }
+  }
+
+  function closeSocket(voice) {
+    if (voice.socket) {
+      try {
+        voice.socket.close();
+      } catch (error) {
+        /* 已关闭时忽略 */
+      }
+      voice.socket = null;
+    }
+  }
+
+  /** 兜底复位：无论 socket 是否回调 onclose，都把按钮恢复到可点击状态。 */
+  function resetVoiceState(voice) {
+    if (voice.resetTimer) {
+      clearTimeout(voice.resetTimer);
+      voice.resetTimer = null;
+    }
+    voice.listening = false;
+    voice.transcribing = false;
+    releaseMedia(voice);
+    closeSocket(voice);
+    updateButton();
+  }
+
+  function stop() {
+    const voice = getState();
+    if (!voice.listening && !voice.socket && !voice.transcribing) return;
+    voice.listening = false;
+    releaseMedia(voice);
+    if (voice.socket && voice.socket.readyState === WebSocket.OPEN) {
+      try {
+        voice.socket.send(JSON.stringify({ type: "stop" }));
+        voice.transcribing = true;
+        updateButton();
+        // 正常由 onclose 复位；若上游/网络异常导致 onclose 未到，300ms 后强制复位
+        voice.resetTimer = setTimeout(() => resetVoiceState(voice), 300);
+      } catch (error) {
+        resetVoiceState(voice);
+      }
+    } else {
+      resetVoiceState(voice);
+    }
+  }
+
+  async function start() {
+    const voice = getState();
+    if (!voice.supported) {
+      showToast("当前浏览器不支持录音，请使用 Chrome 或 Edge", "error");
+      return;
+    }
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (error) {
+      const denied = error?.name === "NotAllowedError" || error?.name === "SecurityError";
+      showToast(
+        denied ? "麦克风权限被拒绝，请在浏览器设置中允许" : "未找到可用的麦克风设备",
+        "error",
+      );
+      return;
+    }
+
+    const input = readInput();
+    const committed = input ? input.value : "";
+    voice.committed = committed;
+    voice.liveText = "";
+
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(`${protocol}//${window.location.host}/api/v1/speech/stream`);
+    voice.socket = socket;
+    voice.transcribing = false;
+    voice.pending = [];
+
+    socket.onopen = () => {
+      voice.listening = true;
+      updateButton();
+      showToast("正在录音，再次点击结束", "ok");
+    };
+    socket.onmessage = (event) => {
+      let payload;
+      try {
+        payload = JSON.parse(event.data);
+      } catch (error) {
+        return;
+      }
+      if (payload.type === "ready") return;
+      if (payload.type === "partial") {
+        voice.liveText = String(payload.text || "");
+        writeValue(`${voice.committed}${voice.liveText}`);
+        return;
+      }
+      if (payload.type === "final") {
+        const text = String(payload.text || "").trim();
+        if (text) {
+          const base = voice.committed.trim();
+          voice.committed = `${base}${base ? " " : ""}${text}`;
+          voice.liveText = "";
+          writeValue(voice.committed);
+        }
+        return;
+      }
+      if (payload.type === "error") {
+        showToast(payload.message || "语音识别失败，请重试", "error");
+        resetVoiceState(voice);
+      }
+    };
+    socket.onerror = () => {
+      showToast("语音识别连接失败，请重试", "error");
+      resetVoiceState(voice);
+    };
+    socket.onclose = () => {
+      resetVoiceState(getState());
+    };
+
+    const context = new AudioContextClass({ sampleRate: 16000 });
+    const source = context.createMediaStreamSource(stream);
+    const processor = context.createScriptProcessor(4096, 1, 1);
+    processor.onaudioprocess = (event) => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      const raw = new Float32Array(event.inputBuffer.getChannelData(0));
+      const pcm = downsampleTo16k(raw, context.sampleRate);
+      socket.send(JSON.stringify({ type: "audio", audio: pcm16Base64(pcm) }));
+    };
+    source.connect(processor);
+    processor.connect(context.destination);
+
+    voice.stream = stream;
+    voice.context = context;
+    voice.source = source;
+    voice.processor = processor;
+    voice.supported = true;
+    // 单次录音上限 60 秒，避免长时间占用麦克风与连接
+    voice.timer = setTimeout(() => {
+      stop();
+      showToast("录音已达 60 秒上限，已自动结束", "ok");
+    }, 60000);
+  }
+
+  async function toggle() {
+    const voice = getState();
+    if (voice.transcribing) return;
+    if (voice.listening) {
+      stop();
+      return;
+    }
+    await start();
+  }
+
+  return { updateButton, toggle, stop };
 }
 
-async function toggleChatVoice() {
-  const voice = state.chat.voice;
-  if (!voice.supported) {
-    showToast("当前浏览器不支持录音，请使用 Chrome 或 Edge", "error");
-    return;
-  }
-  if (voice.transcribing) return;
-  if (voice.listening) {
-    await stopChatVoice();
-    return;
-  }
-  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-  let stream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  } catch (error) {
-    const denied = error?.name === "NotAllowedError" || error?.name === "SecurityError";
-    showToast(
-      denied ? "麦克风权限被拒绝，请在浏览器设置中允许" : "未找到可用的麦克风设备",
-      "error",
-    );
-    return;
-  }
-  const context = new AudioContextClass();
-  const source = context.createMediaStreamSource(stream);
-  const processor = context.createScriptProcessor(4096, 1, 1);
-  const chunks = [];
-  processor.onaudioprocess = (event) => {
-    chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
-  };
-  source.connect(processor);
-  processor.connect(context.destination);
+const chatVoice = createVoiceController({
+  inputId: "chatInput",
+  buttonId: "chatVoiceBtn",
+  labelSelector: ".chat-voice-label",
+  getState: () => state.chat.voice,
+  maxChars: 2000,
+});
 
-  voice.stream = stream;
-  voice.context = context;
-  voice.source = source;
-  voice.processor = processor;
-  voice.chunks = chunks;
-  voice.sampleRate = context.sampleRate;
-  voice.listening = true;
-  updateChatVoiceButton();
-  showToast("正在录音，再次点击结束", "ok");
-  // 单次录音上限 60 秒，避免内存与请求体过大
-  voice.timer = setTimeout(() => {
-    stopChatVoice({ showHint: false });
-    showToast("录音已达 60 秒上限，已自动结束", "ok");
-  }, 60000);
+const aiVoice = createVoiceController({
+  inputId: "aiInput",
+  buttonId: "aiVoiceBtn",
+  labelSelector: ".ai-voice-label",
+  getState: () => state.ai.voice,
+  maxChars: 8000,
+});
+
+function chatVoiceSupported() {
+  return voiceSupported();
+}
+
+function updateChatVoiceButton() {
+  chatVoice.updateButton();
+}
+
+function updateAiVoiceButton() {
+  aiVoice.updateButton();
 }
 
 async function loadChatMessages(sessionId) {
@@ -3211,7 +3327,10 @@ function bindEvents() {
       scrollChatToBottom();
     } else if (action === "toggle-chat-voice") {
       event.stopPropagation();
-      await toggleChatVoice();
+      await chatVoice.toggle();
+    } else if (action === "toggle-ai-voice") {
+      event.stopPropagation();
+      await aiVoice.toggle();
     } else if (action === "chat-attach") {
       event.stopPropagation();
       document.getElementById("chatFileInput")?.click();

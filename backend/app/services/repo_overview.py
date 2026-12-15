@@ -4,7 +4,7 @@
 - `GET /repos/{owner}/{repo}` 取仓库元数据；
 - `GET /repos/{owner}/{repo}/readme` 取 README 摘要，作为项目总结的依据；
 - `GET /repos/{owner}/{repo}/branches?per_page=1` 取分支总数（读 Link 头末页页码，单次请求即可精确计数）。
-项目总结（一句话定位 + 多段总结）由硅基流动模型生成，未配置或失败时降级为元数据摘要。
+项目总结（一句话定位 + 多段总结）由阿里云百炼模型生成，未配置或失败时降级为元数据摘要。
 """
 
 from __future__ import annotations

@@ -435,10 +435,14 @@ paths:
   /api/v1/speech/transcriptions:
     post:
       tags: [Speech]
-      summary: 语音转写
+      summary: 语音转写（一次性，云端）
       description: |
-        接收浏览器用 Web Audio 采集并编码的 16kHz 单声道 16bit WAV（base64），
-        由后端代理调用硅基流动 /audio/transcriptions 返回识别文本。
+        一次性转写：接收浏览器用 Web Audio 采集并编码的 16kHz 单声道 16bit WAV（base64），
+        由后端代理调用阿里云百炼 ASR 返回识别文本。仅在 `SPEECH_ENGINE=cloud` 时使用。
+        主模型默认 qwen3-asr-flash（OpenAI 兼容 chat/completions 的 input_audio），
+        额度用完/模型不可用时按 SPEECH_FALLBACK_MODELS 自动切换备用模型
+        （qwen-audio-3.0-asr-flash、fun-asr-flash 走原生 multimodal-generation）。
+        前端实时输入框使用流式接口 `/api/v1/speech/stream`（WebSocket），默认走本地离线识别。
         不落盘音频、不写数据库；不依赖浏览器 Web Speech API。
       operationId: createSpeechTranscript
       parameters:
@@ -475,6 +479,37 @@ paths:
           $ref: "#/components/responses/GatewayTimeout"
         "500":
           $ref: "#/components/responses/InternalError"
+
+  /api/v1/speech/stream:
+    get:
+      tags: [Speech]
+      summary: 流式语音转写（WebSocket）
+      description: |
+        升级为 WebSocket 后使用，用于工作台与「问 AI」输入框的实时语音输入：
+        浏览器持续推送 16kHz 单声道 16bit PCM，后端边识别边返回增量文本。
+
+        识别引擎由 `SPEECH_ENGINE` 决定：
+        - `local`（默认）：本地 sherpa-onnx 离线识别（流式 Zipformer CTC 中文模型，
+          约 20MB，首次使用自动下载到 `SPEECH_LOCAL_MODEL_DIR`）。不依赖任何云端
+          API 与账户余额，CPU 推理。
+        - `cloud`：阿里云百炼实时 ASR（qwen3-asr-flash-realtime，server_vad 自动断句），
+          需要 `DASHSCOPE_API_KEY` 与账户余额。
+
+        客户端 → 服务端（JSON 文本帧）：
+        - `{"type":"audio","audio":"<base64 PCM16>"}`：追加音频；
+        - `{"type":"stop"}`：结束并等待最终结果。
+
+        服务端 → 客户端：
+        - `{"type":"ready"}`：识别器就绪，可以开始推流；
+        - `{"type":"partial","text":"..."}`：增量文本，前端实时覆盖输入框；
+        - `{"type":"final","text":"..."}`：最终文本；
+        - `{"type":"error","code":"...","message":"..."}`：错误。
+
+        `stop` 之后服务端会主动关闭连接，保证前端按钮状态一定复位。
+      operationId: streamSpeechTranscript
+      responses:
+        "101":
+          description: 协议升级成功（WebSocket）
 
   /api/v1/tasks/{task_id}:
     get:
@@ -612,7 +647,7 @@ paths:
       summary: 公开仓库概况
       description: |
         读取公开仓库核心概况（名称、中文项目总结、星标、分支数、主语言、协议、更新时间等）。
-        项目总结由硅基流动（SiliconFlow）免费模型基于仓库元数据与 README 摘录生成，不照搬 About；
+        项目总结由阿里云百炼（默认 qwen-plus，额度用完自动切换 qwen-flash/qwen-max）基于仓库元数据与 README 摘录生成，不照搬 About；
         固定 5 章节模板（项目概况 / 工作流程 / 主要功能 / 技术与运行方式 / 主要限制与注意事项），
         章节标题由服务端生成；元数据由 language/license/stars/forks/updated_at 等字段单独返回，总结正文不重复；
         模型未配置/失败时按同一模板降级为「项目总结暂不可用」提示并标注来源。

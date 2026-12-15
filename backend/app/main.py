@@ -121,6 +121,8 @@ async def handleValidationError(
                 "message": str(error.get("msg", "参数不合法")),
             }
         )
+    # 记录被拒字段，便于定位前端提交体与接口契约不一致的问题（不记录字段值）
+    logger.warning("请求字段校验失败 path=%s fields=%s", request.url.path, fields)
     return _errorJson(422, "VALIDATION_ERROR", "请求字段校验失败", {"fields": fields})
 
 

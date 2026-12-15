@@ -30,6 +30,7 @@ from app.services.ai_chat import AiChatError
 from app.services.repo_overview import parseRepoInput
 from app.services.web_search import formatSourcesForPrompt
 from app.services.web_search_trigger import shouldSearch
+from app.services.workbench_chat import linkifyRepoSlugs
 
 router = APIRouter(prefix="/api/v1", tags=["AI"])
 
@@ -143,6 +144,9 @@ def _systemPrompt(
         parts.append(
             "要求：优先使用联网搜索结果回答时效性问题；检索结果冲突时说明差异；"
             "检索结果不足时明确说明「未检索到可靠信息」再补充通用知识；"
+            "提到 GitHub 项目时必须输出可点击的 Markdown 链接，格式为 "
+            "[owner/repo](https://github.com/owner/repo)，不要用反引号包裹项目名；"
+            "无法确定 owner/repo 时只写项目名，不要编造链接；"
             "不要编造链接、版本号或数据；回答简洁，可使用 Markdown。"
         )
     else:
@@ -414,6 +418,14 @@ async def streamAiChat(payload: AiChatStreamRequest, request: Request) -> Stream
             )
             yield _sse("error", {"code": "AI_CHAT_EMPTY", "message": message})
             return
+        # 兜底把模型输出的 `owner/repo` 或 `项目名` 转成可点击链接
+        # （流式已推完，此处只影响落库内容与 done 事件）
+        content = linkifyRepoSlugs(
+            content,
+            [item.toDict() for item in search.sources]
+            if search is not None and search.hasContent
+            else None,
+        )
         sourcesMeta = (
             # 每条来源附带获取时间：历史消息只存 sources，靠它还原来源卡片头部
             [{**item.toDict(), "fetched_at": search.fetchedAt} for item in search.sources]

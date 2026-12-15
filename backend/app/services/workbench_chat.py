@@ -57,6 +57,8 @@ SEARCH_ANSWER_SYSTEM_PROMPT = (
     "涉及实时或最新信息时，必须以「联网搜索结果」为准，并在对应结论后用 [序号] 标注引用来源；"
     "检索结果之间冲突时说明差异，不要武断采信单一来源；"
     "检索结果不足以回答时，明确说明「未检索到可靠信息」，再补充通用知识并标注为模型知识；"
+    "提到 GitHub 项目时必须输出可点击的 Markdown 链接，格式为 [owner/repo](https://github.com/owner/repo)，"
+    "不要用反引号包裹项目名；项目链接可从检索结果中获取，无法确定 owner/repo 时只写项目名、不要编造链接；"
     "不要编造链接、版本号或数据。只输出回答正文，不要重复问题。"
 )
 
@@ -88,6 +90,71 @@ def extractRepoFromText(text: str) -> tuple[str | None, str]:
         rest = raw.replace(candidate, " ", 1).strip()
         return repoUrl, rest or raw
     return None, raw
+
+
+# 回答正文里被反引号包裹的项目名或 owner/repo，统一转成可点击的 GitHub 链接
+INLINE_REPO_PATTERN = re.compile(r"`([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?)`")
+MARKDOWN_LINK_PATTERN = re.compile(r"\[[^\]\n]*\]\([^)\s]+\)")
+GITHUB_REPO_URL_PATTERN = re.compile(
+    r"https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)"
+)
+
+
+def _sourceRepoIndex(sources: list[dict[str, Any]] | None) -> dict[str, str]:
+    """从检索来源里建立「项目名 → GitHub 链接」索引，用于补齐缺失 owner 的项目链接。"""
+    index: dict[str, str] = {}
+    for source in sources or []:
+        if not isinstance(source, dict):
+            continue
+        match = GITHUB_REPO_URL_PATTERN.search(str(source.get("url") or ""))
+        if match is None:
+            continue
+        owner, repo = match.group(1), match.group(2)
+        if repo.lower().endswith(".git"):
+            repo = repo[:-4]
+        url = f"https://github.com/{owner}/{repo}"
+        index[f"{owner}/{repo}".lower()] = url
+        # 模型常只写项目名，这里按 repo 名兜底（同名冲突时保留首个，来源已按相关性排序）
+        index.setdefault(repo.lower(), url)
+    return index
+
+
+def linkifyRepoSlugs(
+    answer: str, sources: list[dict[str, Any]] | None = None
+) -> str:
+    """把回答中被反引号包裹的项目标识转成 Markdown 链接，已有链接不重复处理。
+
+    模型偶尔用反引号包裹项目名，渲染后是不可点击的代码片段；
+    这里做一次确定性兜底，避免完全依赖模型是否遵守提示词。
+    只处理反引号包裹的形式，避免误伤 input/output 这类普通文本。
+    """
+    text = str(answer or "")
+    if not text or "`" not in text:
+        return text
+    repoIndex = _sourceRepoIndex(sources)
+
+    # 先保护已有 Markdown 链接，避免把链接文字或 URL 内的斜杠再次替换
+    placeholders: list[str] = []
+
+    def stash(match: re.Match[str]) -> str:
+        placeholders.append(match.group(0))
+        return f"\u0000{len(placeholders) - 1}\u0000"
+
+    def replace(match: re.Match[str]) -> str:
+        token = match.group(1)
+        parsed = parseRepoInput(token)
+        if parsed is not None:
+            owner, repo = parsed
+            return f"[{owner}/{repo}](https://github.com/{owner}/{repo})"
+        # 只有项目名：从检索来源里找对应 GitHub 链接，找不到则保持原样
+        url = repoIndex.get(token.lower())
+        if url:
+            return f"[{token}]({url})"
+        return match.group(0)
+
+    protected = MARKDOWN_LINK_PATTERN.sub(stash, text)
+    linked = INLINE_REPO_PATTERN.sub(replace, protected)
+    return re.sub(r"\u0000(\d+)\u0000", lambda m: placeholders[int(m.group(1))], linked)
 
 
 class WorkbenchChatService:
@@ -270,7 +337,7 @@ class WorkbenchChatService:
     async def _ensureChatSessionTitle(
         self, sessionId: str, history: list[dict[str, Any]], firstText: str
     ) -> None:
-        """收藏会话首条消息成功后生成标题；失败时回退首条消息摘要，不影响收藏结果。"""
+        """首条消息后生成会话标题；失败时回退首条消息摘要，不影响本次问答或收藏结果。"""
         if history:
             return
         session = self._store.requireSession(sessionId)
@@ -326,6 +393,10 @@ class WorkbenchChatService:
         meta: dict[str, Any] = {}
         sources: list[dict[str, Any]] = []
         if search is not None and search.hasContent:
+            # 兜底把模型输出的 `owner/repo` 或 `项目名` 转成可点击链接
+            answer = linkifyRepoSlugs(
+                answer, [item.toDict() for item in search.sources]
+            )
             answer = f"{answer.rstrip()}\n{formatSourcesAppendix(search)}"
             sources = [item.toDict() for item in search.sources]
             meta["search"] = {
@@ -333,6 +404,8 @@ class WorkbenchChatService:
                 "fetched_at": search.fetchedAt,
                 "query": search.query,
             }
+        else:
+            answer = linkifyRepoSlugs(answer)
         assistantMsg = self._store.addChatMessage(
             sessionId,
             "assistant",
@@ -343,6 +416,8 @@ class WorkbenchChatService:
             meta=meta or None,
             sources=sources or None,
         )
+        # 纯问答会话同样需要标题：否则会话列表永远显示「新会话」
+        await self._ensureChatSessionTitle(sessionId, history, text)
         messages = {item["id"]: item for item in self._store.listChatMessages(sessionId)}
         return {
             "user_message": messages.get(userMsg["id"], userMsg),

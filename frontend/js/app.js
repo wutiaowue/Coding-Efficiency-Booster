@@ -2574,6 +2574,22 @@ function setChatError(message) {
   }
 }
 
+/**
+ * 拼接可读错误文案：字段校验失败时附带具体字段与原因，
+ * 避免只显示笼统的「请求字段校验失败」而无法定位。
+ */
+function apiErrorMessage(error, fallback) {
+  const message = error?.message || fallback;
+  const fields = error?.details?.fields;
+  if (Array.isArray(fields) && fields.length) {
+    const detail = fields
+      .map((item) => `${item.field || "body"}：${item.message || "参数不合法"}`)
+      .join("；");
+    return `${message}（${detail}）`;
+  }
+  return message;
+}
+
 function setChatBusy(busy) {
   const button = document.getElementById("chatSendBtn");
   if (button) {
@@ -2658,8 +2674,9 @@ async function sendChatMessage() {
     await Promise.all([loadSessions(), refreshSessionSummary(sessionId)]);
     renderTaskArea();
   } catch (error) {
-    setChatError(error.message || "发送失败");
-    showToast(error.message || "发送失败", "error");
+    const message = apiErrorMessage(error, "发送失败");
+    setChatError(message);
+    showToast(message, "error");
   } finally {
     state.chat.sending = false;
     setChatBusy(false);

@@ -13,6 +13,22 @@ from app.services.mineru import ParsedDocument
 from tests.test_spreadsheet import buildXlsx
 
 
+def buildLegacyXls() -> bytes:
+    """用 xlwt 生成真实 BIFF8 格式的 .xls，验证旧格式读取链路。"""
+    import io
+
+    import xlwt
+
+    buffer = io.BytesIO()
+    workbook = xlwt.Workbook()
+    sheet = workbook.add_sheet("旧表")
+    for rowIndex, row in enumerate([["模块", "负责人"], ["附件解析", "曾浩"]]):
+        for colIndex, value in enumerate(row):
+            sheet.write(rowIndex, colIndex, value)
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
 def upload(client, keyFactory, name: str, data: bytes, sessionId: str | None = None):
     body = {"name": name, "content_base64": base64.b64encode(data).decode("ascii")}
     if sessionId:
@@ -35,20 +51,69 @@ def waitAttachment(client, attachmentId: str, timeoutSec: float = 5.0) -> dict:
     return payload
 
 
-def test_upload_xlsx_parses_locally(client, keyFactory):
+def test_upload_xlsx_goes_through_pandas_then_mineru(client, keyFactory, monkeypatch):
+    """Excel 先用 pandas 清洗写回 xlsx，再交 MinerU 解析。"""
+    runtime = client.app.state.runtime
+    monkeypatch.setattr(runtime.settings, "mineru_token", "test-token")
+    captured: dict = {}
+
+    async def fakeParse(fileName: str, data: bytes, dataId: str) -> ParsedDocument:
+        captured["name"] = fileName
+        captured["data"] = data
+        return ParsedDocument(
+            provider="mineru",
+            text="# 需求清单\n\n<table><tr><td>模块</td></tr></table>",
+            blocks=[{"type": "heading", "text": "需求清单", "level": 1}],
+            markdown="# 需求清单",
+        )
+
+    monkeypatch.setattr(runtime.attachments._mineru, "parse", fakeParse)
     response = upload(client, keyFactory, "需求清单.xlsx", buildXlsx())
     assert response.status_code == 202
     data = response.json()["data"]
     assert data["kind"] == "excel"
-    assert data["provider"] == "local"
-    assert data["status"] in ("uploading", "parsing", "done")
+    assert data["provider"] == "mineru"
 
     final = waitAttachment(client, data["id"])
     assert final["status"] == "done"
     assert final["progress"] == 100
     assert "需求清单" in final["text"]
-    assert final["blocks"][0]["type"] == "heading"
     assert final["error"] is None
+    # 上传给 MinerU 的是预处理后的 xlsx，且扩展名保持 .xlsx
+    assert captured["name"] == "需求清单.xlsx"
+    assert captured["data"].startswith(b"PK\x03\x04")
+    assert captured["data"] != buildXlsx()
+
+
+def test_xls_is_converted_before_mineru(client, keyFactory, monkeypatch):
+    """旧版 .xls 由 pandas 读取后统一写回 .xlsx 再上传。"""
+    runtime = client.app.state.runtime
+    monkeypatch.setattr(runtime.settings, "mineru_token", "test-token")
+    captured: dict = {}
+
+    async def fakeParse(fileName: str, data: bytes, dataId: str) -> ParsedDocument:
+        captured["name"] = fileName
+        captured["data"] = data
+        return ParsedDocument(provider="mineru", text="表格内容", blocks=[])
+
+    monkeypatch.setattr(runtime.attachments._mineru, "parse", fakeParse)
+    response = upload(client, keyFactory, "旧表.xls", buildLegacyXls())
+    assert response.status_code == 202
+    data = response.json()["data"]
+    final = waitAttachment(client, data["id"])
+    assert final["status"] == "done"
+    assert captured["name"] == "旧表.xlsx"
+    assert captured["data"].startswith(b"PK\x03\x04")
+
+
+def test_excel_preprocess_failure_marks_failed(client, keyFactory, monkeypatch):
+    runtime = client.app.state.runtime
+    monkeypatch.setattr(runtime.settings, "mineru_token", "test-token")
+    response = upload(client, keyFactory, "坏表.xlsx", b"not-a-zip")
+    data = response.json()["data"]
+    final = waitAttachment(client, data["id"])
+    assert final["status"] == "failed"
+    assert "Excel" in final["error"] or "损坏" in final["error"]
 
 
 def test_upload_rejects_unsupported_type(client, keyFactory):

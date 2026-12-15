@@ -1,7 +1,10 @@
-"""附件上传与文档解析编排：类型校验、大小阈值、MinerU / 本地表格解析、状态流转。
+"""附件上传与文档解析编排：类型校验、大小阈值、pandas 预处理、MinerU 解析、状态流转。
 
 状态机：uploading（上传中）→ parsing（解析中）→ done（解析成功）/ failed（解析失败）。
 解析在后台任务中执行，接口立即返回 attachment_id，前端通过轮询获取实时状态。
+
+Excel 先用 pandas 清洗（去空行空列、保留多 sheet、大表截断）并写回规范化 xlsx，
+再与其他文档一样交给云端 MinerU 解析，保证三类文档输出结构一致。
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from app.config import AppSettings
 from app.core.errors import ApiError, badRequest, notFound
 from app.core.utils import newId
 from app.services.mineru import MinerUClient, MinerUError
-from app.services.spreadsheet import SpreadsheetError, parseXlsx
+from app.services.spreadsheet import SpreadsheetError, prepareWorkbook
 
 logger = logging.getLogger(__name__)
 
@@ -88,8 +91,8 @@ class AttachmentService:
                 "暂不支持旧版 .doc 二进制格式，请在 Word 中另存为 .docx 后重新上传",
                 {"field": "file", "name": fileName},
             )
-        provider = "local" if ext in EXCEL_EXTENSIONS else "mineru"
-        if provider == "mineru" and not self.mineruConfigured:
+        provider = "mineru"
+        if not self.mineruConfigured:
             raise ApiError(
                 503,
                 "MINERU_NOT_CONFIGURED",
@@ -125,24 +128,32 @@ class AttachmentService:
     async def _parse(
         self, attachmentId: str, fileName: str, ext: str, kind: str, data: bytes
     ) -> None:
-        """后台解析：先标记 parsing，再按类型分派；失败写入可读原因。"""
+        """后台解析：Excel 先做 pandas 预处理，再统一交 MinerU；失败写入可读原因。"""
         try:
             self._store.updateAttachment(attachmentId, status=STATUS_PARSING, progress=35)
+            payload = data
+            uploadName = fileName
             if ext in EXCEL_EXTENSIONS:
-                result = parseXlsx(data)
-                text = result["text"]
-                blocks = result["blocks"]
-            else:
-                parsed = await self._mineru.parse(fileName, data, attachmentId)
-                text = parsed.text
-                blocks = parsed.blocks
-            text = text[: self._settings.attachment_max_text_chars]
+                # pandas 清洗与规范化写回：同步 CPU 操作放线程池，避免阻塞事件循环
+                prepared = await asyncio.to_thread(prepareWorkbook, data, ext)
+                payload = prepared.data
+                # 预处理产物统一为 xlsx，扩展名需同步，MinerU 据此判定解析方式
+                uploadName = f"{fileName.rsplit('.', 1)[0]}.xlsx"
+                logger.info(
+                    "Excel 预处理完成 attachment=%s sheets=%s truncated=%s bytes=%s",
+                    attachmentId,
+                    [item["name"] for item in prepared.sheets],
+                    prepared.truncated,
+                    len(payload),
+                )
+            parsed = await self._mineru.parse(uploadName, payload, attachmentId)
+            text = parsed.text[: self._settings.attachment_max_text_chars]
             self._store.updateAttachment(
                 attachmentId,
                 status=STATUS_DONE,
                 progress=100,
                 text=text,
-                blocks=blocks,
+                blocks=parsed.blocks,
                 error="",
             )
         except SpreadsheetError as exc:

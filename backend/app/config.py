@@ -122,8 +122,8 @@ class AppSettings(BaseSettings):
     # 对话历史记录的「操作人」；本地单用户场景默认本机用户
     ai_chat_operator: str = "本机用户"
 
-    # 文档附件解析（Word / PDF / Excel）：Excel 用标准库本地解析，Word / PDF 交给云端 MinerU。
-    # MinerU 走精准解析 v4（申请上传链接 → PUT 上传 → 轮询/回调 → 下载结果 zip）
+    # 文档附件解析（Word / PDF / Excel）：统一走云端 MinerU 精准解析 v4。
+    # Excel 先由 pandas 清洗（去空行空列、保留多 sheet、大表截断）并写回规范化 xlsx 再提交。
     mineru_token: str = ""
     mineru_base_url: str = "https://mineru.net"
     mineru_model_version: str = "vlm"

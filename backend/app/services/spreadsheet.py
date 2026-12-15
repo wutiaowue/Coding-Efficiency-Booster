@@ -1,32 +1,46 @@
-"""Excel 附件本地解析：仅用标准库读取 .xlsx 内容。
+"""Excel 附件预处理：pandas 清洗表格后写回规范化 xlsx，再交云端 MinerU 解析。
 
-MinerU 精准解析 v4 不支持 xls/xlsx，因此表格文件在本地解析，避免依赖外部服务。
-.xlsx 本质是 OOXML 压缩包，读取 `xl/workbook.xml`、`xl/_rels/workbook.xml.rels`
-与各工作表 XML 即可还原单元格文本；旧版二进制 .xls 标准库无法解析，返回明确提示。
+MinerU 精准解析 v4 本身支持 xls/xlsx，但原始表格常带大量空行空列、全空 sheet、
+超大表与格式噪声，既浪费解析额度也影响结果质量。因此先用 pandas 做三步预处理：
+
+1. 清洗：去全空行/全空列、修剪单元格首尾空白、空值统一为空字符串；
+2. 保留多 sheet：逐个 sheet 清洗后按原名写回，MinerU 会输出 `# sheet名` + 表格的结构；
+3. 截断：单 sheet 行数/列数超过阈值时截断并追加省略说明，控制解析体积。
+
+旧版二进制 .xls 由 xlrd 读取后同样写回为 .xlsx，从而复用同一条 MinerU 链路。
 """
 
 from __future__ import annotations
 
 import io
-import re
+import logging
 import zipfile
+from dataclasses import dataclass, field
 from typing import Any
-from xml.etree import ElementTree
 
-NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-NS_PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
+import pandas as pd
 
-# 单表最多解析的行数，避免超大表格拖垮请求
-MAX_ROWS = 2000
-# 单表最多解析的列数
-MAX_COLS = 60
+logger = logging.getLogger(__name__)
 
-CELL_REF_PATTERN = re.compile(r"^([A-Z]+)(\d+)$")
+# 各引擎在文件损坏时抛出的异常类型；统一转为可读错误，避免 500
+READ_ERRORS: tuple[type[BaseException], ...] = (ValueError, OSError, KeyError, zipfile.BadZipFile)
+try:  # calamine 为读取引擎，缺失时退化为可读错误提示
+    from python_calamine import CalamineError
+
+    READ_ERRORS = READ_ERRORS + (CalamineError,)
+except ImportError:  # pragma: no cover - 依赖缺失时降级
+    logger.info("未安装 python-calamine，Excel 解析将不可用")
+
+# 单个 sheet 保留的最大行数与列数；超出后截断并标注，避免解析体积失控
+MAX_SHEET_ROWS = 500
+MAX_SHEET_COLS = 50
+# Excel 单表名上限 31 字符，超出会被 openpyxl 拒绝
+MAX_SHEET_NAME = 31
+TRUNCATE_MARK = "…（已截断，原始表格更大）"
 
 
 class SpreadsheetError(Exception):
-    """表格解析失败，消息可直接展示给用户。"""
+    """表格预处理失败，消息可直接展示给用户。"""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -34,132 +48,105 @@ class SpreadsheetError(Exception):
         self.message = message
 
 
-def columnIndex(ref: str) -> int:
-    """把 A1 形式的列名转成 0 基下标：A → 0，AA → 26。"""
-    index = 0
-    for char in ref:
-        index = index * 26 + (ord(char) - ord("A") + 1)
-    return index - 1
+@dataclass
+class PreparedWorkbook:
+    """预处理结果：规范化后的 xlsx 字节与各 sheet 概况。"""
+
+    data: bytes
+    sheets: list[dict[str, Any]] = field(default_factory=list)
+    truncated: bool = False
+
+    @property
+    def sheetNames(self) -> list[str]:
+        return [item["name"] for item in self.sheets]
 
 
-def _sharedStrings(archive: zipfile.ZipFile) -> list[str]:
-    if "xl/sharedStrings.xml" not in archive.namelist():
-        return []
-    root = ElementTree.fromstring(archive.read("xl/sharedStrings.xml"))
-    values: list[str] = []
-    for item in root.findall(f"{{{NS_MAIN}}}si"):
-        parts = [node.text or "" for node in item.iter(f"{{{NS_MAIN}}}t")]
-        values.append("".join(parts))
-    return values
+def _normalizeSheetName(name: Any, index: int) -> str:
+    """sheet 名去掉非法字符并限制长度；空名回退为 Sheet{序号}。"""
+    text = str(name or "").strip() or f"Sheet{index + 1}"
+    for char in r"[]:*?/\\":
+        text = text.replace(char, "_")
+    return text[:MAX_SHEET_NAME]
 
 
-def _sheetTargets(archive: zipfile.ZipFile) -> list[tuple[str, str]]:
-    """返回 [(工作表名, 压缩包内路径)]，按工作簿中的顺序。"""
-    workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
-    relations: dict[str, str] = {}
-    if "xl/_rels/workbook.xml.rels" in archive.namelist():
-        relRoot = ElementTree.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
-        for rel in relRoot.findall(f"{{{NS_PKG_REL}}}Relationship"):
-            target = str(rel.get("Target") or "")
-            if target.startswith("/"):
-                target = target[1:]
-            elif not target.startswith("xl/"):
-                target = f"xl/{target}"
-            relations[str(rel.get("Id") or "")] = target
-    sheets: list[tuple[str, str]] = []
-    container = workbook.find(f"{{{NS_MAIN}}}sheets")
-    if container is None:
-        return sheets
-    for sheet in container.findall(f"{{{NS_MAIN}}}sheet"):
-        name = str(sheet.get("name") or "Sheet")
-        relId = str(sheet.get(f"{{{NS_REL}}}id") or "")
-        path = relations.get(relId)
-        if path and path in archive.namelist():
-            sheets.append((name, path))
+def _cleanFrame(frame: pd.DataFrame) -> pd.DataFrame:
+    """去全空行列、修剪单元格空白，并把空值统一为空字符串。"""
+    if frame.empty:
+        return frame
+    cleaned = frame.map(lambda value: value.strip() if isinstance(value, str) else value)
+    cleaned = cleaned.replace({"": pd.NA})
+    cleaned = cleaned.dropna(how="all").dropna(axis=1, how="all")
+    return cleaned.fillna("")
+
+
+def _truncateFrame(frame: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
+    """行列超限时截断，并在末尾追加省略标记行。"""
+    truncated = False
+    if frame.shape[1] > MAX_SHEET_COLS:
+        frame = frame.iloc[:, :MAX_SHEET_COLS]
+        truncated = True
+    if frame.shape[0] > MAX_SHEET_ROWS:
+        frame = frame.iloc[:MAX_SHEET_ROWS, :]
+        truncated = True
+    if truncated:
+        mark = pd.DataFrame([[TRUNCATE_MARK] + [""] * (frame.shape[1] - 1)])
+        frame = pd.concat([frame, mark], ignore_index=True)
+    return frame, truncated
+
+
+def _readWorkbook(data: bytes, ext: str) -> dict[str, pd.DataFrame]:
+    """读取全部 sheet；calamine 引擎同时支持 .xlsx 与旧版 .xls。"""
+    try:
+        sheets = pd.read_excel(
+            io.BytesIO(data), sheet_name=None, header=None, dtype=str, engine="calamine"
+        )
+    except ImportError as exc:
+        raise SpreadsheetError(
+            "SHEET_ENGINE_MISSING", "缺少 Excel 解析引擎，请确认后端依赖已安装"
+        ) from exc
+    except READ_ERRORS as exc:
+        logger.info("Excel 读取失败 ext=%s: %s", ext, type(exc).__name__)
+        raise SpreadsheetError(
+            "SHEET_INVALID", "文件已损坏或不是有效的 Excel 文件，请另存后重试"
+        ) from exc
+    if not isinstance(sheets, dict) or not sheets:
+        raise SpreadsheetError("SHEET_EMPTY", "工作簿中未找到可读取的工作表")
     return sheets
 
 
-def _cellText(cell: ElementTree.Element, shared: list[str]) -> str:
-    cellType = str(cell.get("t") or "")
-    if cellType == "inlineStr":
-        return "".join(node.text or "" for node in cell.iter(f"{{{NS_MAIN}}}t")).strip()
-    valueNode = cell.find(f"{{{NS_MAIN}}}v")
-    raw = (valueNode.text or "").strip() if valueNode is not None else ""
-    if not raw:
-        return ""
-    if cellType == "s":
-        try:
-            return shared[int(raw)].strip()
-        except (ValueError, IndexError):
-            return ""
-    if cellType == "b":
-        return "TRUE" if raw == "1" else "FALSE"
-    return raw
-
-
-def _readSheet(
-    archive: zipfile.ZipFile, path: str, shared: list[str]
-) -> list[list[str]]:
-    root = ElementTree.fromstring(archive.read(path))
-    rows: list[list[str]] = []
-    data = root.find(f"{{{NS_MAIN}}}sheetData")
-    if data is None:
-        return rows
-    for row in data.findall(f"{{{NS_MAIN}}}row"):
-        if len(rows) >= MAX_ROWS:
-            break
-        values: dict[int, str] = {}
-        for position, cell in enumerate(row.findall(f"{{{NS_MAIN}}}c")):
-            ref = str(cell.get("r") or "")
-            match = CELL_REF_PATTERN.match(ref)
-            column = columnIndex(match.group(1)) if match else position
-            if column >= MAX_COLS:
-                continue
-            text = _cellText(cell, shared)
-            if text:
-                values[column] = text
-        if not values:
+def prepareWorkbook(data: bytes, ext: str) -> PreparedWorkbook:
+    """清洗并写回规范化 xlsx，返回字节与 sheet 概况。"""
+    sheets = _readWorkbook(data, ext)
+    prepared: list[tuple[str, pd.DataFrame]] = []
+    summaries: list[dict[str, Any]] = []
+    anyTruncated = False
+    for index, (rawName, frame) in enumerate(sheets.items()):
+        cleaned = _cleanFrame(frame)
+        if cleaned.empty:
+            # 全空 sheet 直接跳过，避免占用解析额度
             continue
-        width = max(values) + 1
-        rows.append([values.get(index, "") for index in range(width)])
-    return rows
-
-
-def parseXlsx(data: bytes) -> dict[str, Any]:
-    """解析 .xlsx，返回 {text, blocks, sheets}；失败抛 SpreadsheetError。"""
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            if "xl/workbook.xml" not in archive.namelist():
-                raise SpreadsheetError("SHEET_INVALID", "文件不是有效的 Excel 工作簿")
-            shared = _sharedStrings(archive)
-            sheets = _sheetTargets(archive)
-            if not sheets:
-                raise SpreadsheetError("SHEET_EMPTY", "工作簿中未找到可读取的工作表")
-            blocks: list[dict[str, Any]] = []
-            textParts: list[str] = []
-            for name, path in sheets:
-                rows = _readSheet(archive, path, shared)
-                if not rows:
-                    continue
-                lines = ["\t".join(cell for cell in row).rstrip() for row in rows]
-                body = "\n".join(line for line in lines if line.strip())
-                if not body:
-                    continue
-                blocks.append({"type": "heading", "text": name, "level": 1})
-                blocks.append(
-                    {
-                        "type": "table",
-                        "text": body,
-                        "sheet": name,
-                        "rows": len(rows),
-                        "cols": max(len(row) for row in rows),
-                    }
-                )
-                textParts.append(f"## {name}\n{body}")
-    except zipfile.BadZipFile as exc:
-        raise SpreadsheetError("SHEET_INVALID", "文件已损坏或不是有效的 .xlsx 文件") from exc
-    except ElementTree.ParseError as exc:
-        raise SpreadsheetError("SHEET_INVALID", "表格内容无法解析，请确认文件未损坏") from exc
-    if not blocks:
+        limited, truncated = _truncateFrame(cleaned)
+        anyTruncated = anyTruncated or truncated
+        name = _normalizeSheetName(rawName, index)
+        prepared.append((name, limited))
+        summaries.append(
+            {
+                "name": name,
+                "rows": int(limited.shape[0]),
+                "cols": int(limited.shape[1]),
+                "truncated": truncated,
+            }
+        )
+    if not prepared:
         raise SpreadsheetError("SHEET_EMPTY", "表格中没有可读取的内容")
-    return {"text": "\n\n".join(textParts), "blocks": blocks, "sheets": len(sheets)}
+
+    buffer = io.BytesIO()
+    try:
+        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+            for name, frame in prepared:
+                frame.to_excel(writer, sheet_name=name, index=False, header=False)
+    except (ValueError, OSError) as exc:
+        raise SpreadsheetError(
+            "SHEET_WRITE_FAILED", "表格预处理失败，请确认文件未损坏后重试"
+        ) from exc
+    return PreparedWorkbook(data=buffer.getvalue(), sheets=summaries, truncated=anyTruncated)

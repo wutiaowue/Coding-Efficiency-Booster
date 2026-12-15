@@ -437,9 +437,10 @@ paths:
       tags: [Attachments]
       summary: 上传文档附件并异步解析
       description: |
-        支持 .doc / .docx / .pdf / .xls / .xlsx。Word 与 PDF 提交云端 MinerU 精准解析
-        （申请签名上传链接 → PUT 上传 → 轮询批次结果 → 下载结果 zip），Excel 由后端用标准库
-        本地解析；旧版二进制 .doc 不支持，需另存为 .docx。
+        支持 .doc / .docx / .pdf / .xls / .xlsx。三类文档统一提交云端 MinerU 精准解析
+        （申请签名上传链接 → PUT 上传 → 轮询批次结果 → 下载结果 zip）；其中 Excel 先由
+        pandas 清洗（去全空行/列、修剪空白、保留多 sheet、超大表截断）并写回规范化 xlsx，
+        旧版 .xls 经 calamine 读取后同样转为 .xlsx。旧版二进制 .doc 不支持，需另存为 .docx。
 
         接口立即返回 202 与附件记录（status=uploading），解析在后台进行；前端轮询
         `GET /api/v1/attachments/{attachment_id}` 获取 uploading / parsing / done / failed 四态。
@@ -3045,7 +3046,8 @@ components:
           description: 解析失败原因，仅 status=failed 时有值
         provider:
           type: string
-          enum: [mineru, local]
+          enum: [mineru]
+          description: 统一为 mineru（Excel 先由 pandas 预处理，再交 MinerU 解析）
         created_at:
           type: string
           format: date-time

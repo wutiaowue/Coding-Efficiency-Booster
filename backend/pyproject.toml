@@ -13,6 +13,11 @@ dependencies = [
     "websockets>=13.0",
     # 本地离线语音识别（流式 Zipformer CTC 中文模型，CPU 推理，不依赖云端 API）
     "sherpa-onnx>=1.10.0",
+    # Excel 附件预处理：pandas 读取并清洗表格，openpyxl 写回 xlsx
+    "pandas>=2.2.0,<4.0.0",
+    "openpyxl>=3.1.0,<4.0.0",
+    # calamine 引擎同时读取 .xlsx 与旧版 .xls（xlrd 已被 pandas 标记弃用）
+    "python-calamine>=0.3.0,<1.0.0",
 ]
 
 [dependency-groups]

@@ -1,13 +1,21 @@
-"""Excel 本地解析测试：用标准库现场生成 .xlsx，不依赖第三方库。"""
+"""Excel 预处理测试：pandas 清洗、多 sheet 保留、大表截断与异常场景。"""
 
 from __future__ import annotations
 
 import io
 import zipfile
 
+import pandas as pd
 import pytest
 
-from app.services.spreadsheet import SpreadsheetError, columnIndex, parseXlsx
+from app.services.spreadsheet import (
+    MAX_SHEET_COLS,
+    MAX_SHEET_ROWS,
+    TRUNCATE_MARK,
+    SpreadsheetError,
+    _normalizeSheetName,
+    prepareWorkbook,
+)
 
 CONTENT_TYPES = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -67,64 +75,106 @@ def buildXlsx(**overrides: str) -> bytes:
     return buffer.getvalue()
 
 
-def test_column_index_handles_multi_letters():
-    assert columnIndex("A") == 0
-    assert columnIndex("B") == 1
-    assert columnIndex("Z") == 25
-    assert columnIndex("AA") == 26
-    assert columnIndex("AB") == 27
+def buildWithPandas(sheets: dict[str, list[list[str]]]) -> bytes:
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        for name, rows in sheets.items():
+            pd.DataFrame(rows).to_excel(writer, sheet_name=name, index=False, header=False)
+    return buffer.getvalue()
 
 
-def test_parse_xlsx_reads_sheets_and_cells():
-    result = parseXlsx(buildXlsx())
-    assert "## 需求清单" in result["text"]
-    assert "模块\t负责人" in result["text"]
-    assert "附件解析\t曾浩\t12" in result["text"]
-    assert result["sheets"] == 1
-    assert result["blocks"][0] == {"type": "heading", "text": "需求清单", "level": 1}
-    table = result["blocks"][1]
-    assert table["type"] == "table"
-    assert table["rows"] == 2
-    assert table["cols"] == 3
+def readPrepared(data: bytes) -> dict[str, pd.DataFrame]:
+    return pd.read_excel(
+        io.BytesIO(data), sheet_name=None, header=None, dtype=str, engine="openpyxl"
+    )
 
 
-def test_parse_xlsx_handles_inline_and_boolean_cells():
-    sheet = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <sheetData>
-    <row r="1"><c r="A1" t="inlineStr"><is><t>内联文本</t></is></c><c r="B1" t="b"><v>1</v></c></row>
-  </sheetData>
-</worksheet>"""
-    result = parseXlsx(buildXlsx(**{"xl/worksheets/sheet1.xml": sheet}))
-    assert "内联文本\tTRUE" in result["text"]
+def test_prepare_keeps_values_and_cleans_whitespace():
+    prepared = prepareWorkbook(buildXlsx(), "xlsx")
+    assert prepared.sheetNames == ["需求清单"]
+    assert prepared.truncated is False
+    frame = readPrepared(prepared.data)["需求清单"]
+    # 空单元格写回后重新读取会变成 NaN，这里只校验有效值被完整保留
+    assert frame.iloc[0, 0] == "模块"
+    assert frame.iloc[0, 1] == "负责人"
+    assert frame.iloc[1, 0] == "附件解析"
+    assert frame.iloc[1, 2] == "12"
 
 
-def test_parse_xlsx_rejects_non_zip():
+def test_prepare_preserves_multiple_sheets_and_order():
+    data = buildWithPandas(
+        {"需求": [["模块", "负责人"], ["附件解析", "曾浩"]], "排期": [["阶段"], ["联调"]]}
+    )
+    prepared = prepareWorkbook(data, "xlsx")
+    assert prepared.sheetNames == ["需求", "排期"]
+    assert [item["rows"] for item in prepared.sheets] == [2, 2]
+    frames = readPrepared(prepared.data)
+    assert list(frames.keys()) == ["需求", "排期"]
+
+
+def test_prepare_drops_empty_rows_and_columns():
+    data = buildWithPandas({"表": [["A", "", "B"], ["", "", ""], ["1", "", "2"]]})
+    prepared = prepareWorkbook(data, "xlsx")
+    frame = readPrepared(prepared.data)["表"]
+    assert frame.shape == (2, 2)
+    assert frame.iloc[0].tolist() == ["A", "B"]
+    assert frame.iloc[1].tolist() == ["1", "2"]
+
+
+def test_prepare_skips_fully_empty_sheets():
+    data = buildWithPandas({"有数据": [["A"]], "空表": [["", ""]]})
+    prepared = prepareWorkbook(data, "xlsx")
+    assert prepared.sheetNames == ["有数据"]
+
+
+def test_prepare_truncates_large_sheet():
+    rows = [[f"第{index}行", "值"] for index in range(MAX_SHEET_ROWS + 20)]
+    prepared = prepareWorkbook(buildWithPandas({"大表": rows}), "xlsx")
+    assert prepared.truncated is True
+    assert prepared.sheets[0]["truncated"] is True
+    frame = readPrepared(prepared.data)["大表"]
+    # 截断后追加一行省略标记
+    assert frame.shape[0] == MAX_SHEET_ROWS + 1
+    assert TRUNCATE_MARK in frame.iloc[-1, 0]
+
+
+def test_prepare_truncates_wide_sheet():
+    header = [f"列{index}" for index in range(MAX_SHEET_COLS + 5)]
+    prepared = prepareWorkbook(buildWithPandas({"宽表": [header]}), "xlsx")
+    assert prepared.truncated is True
+    frame = readPrepared(prepared.data)["宽表"]
+    assert frame.shape[1] == MAX_SHEET_COLS
+
+
+def test_prepare_normalizes_illegal_sheet_name():
+    # openpyxl 拒绝写入含非法字符的 sheet 名，因此直接校验清洗函数
+    assert "/" not in _normalizeSheetName("a/b:c", 0)
+    assert ":" not in _normalizeSheetName("a/b:c", 0)
+    assert _normalizeSheetName("", 2) == "Sheet3"
+    assert len(_normalizeSheetName("x" * 50, 0)) == 31
+
+
+def test_prepare_rejects_non_zip():
     with pytest.raises(SpreadsheetError) as excinfo:
-        parseXlsx(b"not a zip")
+        prepareWorkbook(b"not a zip", "xlsx")
     assert excinfo.value.code == "SHEET_INVALID"
 
 
-def test_parse_xlsx_rejects_missing_workbook():
+def test_prepare_rejects_missing_workbook():
     with pytest.raises(SpreadsheetError) as excinfo:
-        parseXlsx(buildXlsx(**{"xl/workbook.xml": None}))
+        prepareWorkbook(buildXlsx(**{"xl/workbook.xml": None}), "xlsx")
     assert excinfo.value.code == "SHEET_INVALID"
 
 
-def test_parse_xlsx_reports_empty_sheet():
+def test_prepare_reports_empty_workbook():
     empty = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>"""
     with pytest.raises(SpreadsheetError) as excinfo:
-        parseXlsx(buildXlsx(**{"xl/worksheets/sheet1.xml": empty}))
+        prepareWorkbook(buildXlsx(**{"xl/worksheets/sheet1.xml": empty}), "xlsx")
     assert excinfo.value.code == "SHEET_EMPTY"
 
 
-def test_parse_xlsx_reports_no_sheets():
-    workbook = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets/>
-</workbook>"""
-    with pytest.raises(SpreadsheetError) as excinfo:
-        parseXlsx(buildXlsx(**{"xl/workbook.xml": workbook}))
-    assert excinfo.value.code == "SHEET_EMPTY"
+def test_prepare_output_is_valid_xlsx():
+    prepared = prepareWorkbook(buildXlsx(), "xlsx")
+    with zipfile.ZipFile(io.BytesIO(prepared.data)) as archive:
+        assert "xl/workbook.xml" in archive.namelist()

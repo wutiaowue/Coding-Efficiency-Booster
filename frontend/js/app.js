@@ -1889,7 +1889,7 @@ const CHAT_TEXT_EXTENSIONS = new Set(
   ),
 );
 const CHAT_IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
-/** 文档类附件：Word / PDF / Excel 走独立上传 + 云端/本地解析，展示解析状态 */
+/** 文档类附件：Word / PDF / Excel 走独立上传 + 云端解析，展示解析状态 */
 const CHAT_DOCUMENT_EXTENSIONS = new Set(["doc", "docx", "pdf", "xls", "xlsx"]);
 const CHAT_MAX_FILES = 5;
 const CHAT_MAX_TEXT_BYTES = 2 * 1024 * 1024;

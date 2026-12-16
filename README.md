@@ -15,7 +15,7 @@
 
 补丁不是「看起来对」就算完成：系统会在 Docker 容器内跑真实测试，只有补丁**新引入**的失败才判定为失败，环境原有的失败不会误伤任务结果。
 
-**在线演示**：<https://wutiaowue.github.io/Coding-Efficiency-Booster/>
+**在线演示**：<http://zhblog.cc.cd/Coding-Efficiency-Booster/>
 
 ---
 

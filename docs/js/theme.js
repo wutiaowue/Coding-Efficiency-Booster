@@ -81,17 +81,15 @@ function applyThemeDom(theme) {
 
 let activeTransition = null;
 
-/** 视图过渡需要整页快照，页面元素过多时开销明显，超过阈值改为直接切换 */
-const VT_ELEMENT_BUDGET = 900;
-
 function shouldUseViewTransition() {
   if (prefersReducedMotion()) return false;
-  if (typeof document.startViewTransition !== "function") return false;
-  return document.querySelectorAll("*").length <= VT_ELEMENT_BUDGET;
+  return typeof document.startViewTransition === "function";
 }
 
 /**
  * 切换主题：先落存储，再用视图过渡做圆形扩散。
+ * 扩散动画声明在 styles.css 的 ::view-transition-new(root) 上，
+ * 这里只把圆心与半径写入 CSS 变量，避免事后补动画产生竞态。
  * @param {"light"|"dark"} next 目标主题
  * @param {{x:number,y:number}|null} point 扩散圆心（点击坐标），缺省取右上角
  */
@@ -99,12 +97,13 @@ export function setSiteTheme(next, point) {
   const value = normalizeTheme(next);
   writeStoredTheme(window.localStorage, value);
 
-  // 不支持视图过渡、用户要求减少动效、或页面过重时，直接切换
+  // 不支持视图过渡或用户要求减少动效时，直接切换
   if (!shouldUseViewTransition()) {
     applyThemeDom(value);
     return;
   }
 
+  // 上一轮过渡仍在进行：跳过它，避免新旧快照叠加
   if (activeTransition) {
     try {
       activeTransition.skipTransition();
@@ -122,41 +121,31 @@ export function setSiteTheme(next, point) {
   const radius =
     Math.hypot(Math.max(originX, width - originX), Math.max(originY, height - originY)) || 1;
 
+  // 圆心与半径先于过渡写入，CSS 动画第一帧即可取到正确值
+  root.style.setProperty("--vt-x", `${originX}px`);
+  root.style.setProperty("--vt-y", `${originY}px`);
+  root.style.setProperty("--vt-r", `${radius}px`);
   root.setAttribute("data-theme-vt", "");
+
+  const cleanup = () => {
+    root.removeAttribute("data-theme-vt");
+    root.style.removeProperty("--vt-x");
+    root.style.removeProperty("--vt-y");
+    root.style.removeProperty("--vt-r");
+  };
+
   try {
     const transition = document.startViewTransition(() => applyThemeDom(value));
     activeTransition = transition;
-    transition.ready
-      .then(() => {
-        if (activeTransition !== transition) return;
-        root.animate(
-          {
-            clipPath: [
-              `circle(0px at ${originX}px ${originY}px)`,
-              `circle(${radius}px at ${originX}px ${originY}px)`,
-            ],
-          },
-          {
-            duration: 420,
-            easing: "cubic-bezier(0.4, 0, 0.5, 1)",
-            fill: "forwards",
-            pseudoElement: "::view-transition-new(root)",
-          },
-        );
-      })
-      .catch(() => {
-        applyThemeDom(value);
-        root.removeAttribute("data-theme-vt");
-      });
     transition.finished.finally(() => {
       if (activeTransition === transition) {
         activeTransition = null;
-        root.removeAttribute("data-theme-vt");
+        cleanup();
       }
     });
   } catch {
     applyThemeDom(value);
-    root.removeAttribute("data-theme-vt");
+    cleanup();
   }
 }
 

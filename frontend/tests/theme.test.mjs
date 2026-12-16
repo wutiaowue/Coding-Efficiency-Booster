@@ -126,9 +126,14 @@ test("主题下发统一走 applyThemeDom：属性 + colorScheme + 组件同步"
 test("切换使用 View Transition 圆形扩散，并支持降级", () => {
   assert.ok(themeSource.includes("document.startViewTransition"));
   assert.ok(themeSource.includes("prefers-reduced-motion: reduce"));
-  assert.ok(themeSource.includes("clipPath"));
+  // 圆心与半径通过 CSS 变量传给样式表，动画本身声明在 CSS 里
+  assert.ok(themeSource.includes('setProperty("--vt-x"'));
+  assert.ok(themeSource.includes('setProperty("--vt-y"'));
+  assert.ok(themeSource.includes('setProperty("--vt-r"'));
   assert.ok(css.includes("::view-transition-new(root)"));
   assert.ok(css.includes("::view-transition-old(root)"));
+  assert.ok(css.includes("ca-theme-reveal"));
+  assert.ok(css.includes("clip-path: circle("));
 });
 
 test("首屏预置脚本先于样式表执行，避免闪白", () => {
@@ -136,6 +141,19 @@ test("首屏预置脚本先于样式表执行，避免闪白", () => {
   const linkIndex = html.indexOf('rel="stylesheet"');
   assert.ok(scriptIndex >= 0, "应在 head 内预置主题");
   assert.ok(linkIndex > scriptIndex, "主题预置脚本必须在样式表之前");
+});
+
+test("动画启用条件只取决于浏览器能力与动效偏好，不按页面元素数量降级", () => {
+  const start = themeSource.indexOf("function shouldUseViewTransition()");
+  const end = themeSource.indexOf("}", themeSource.indexOf("return typeof document", start));
+  assert.ok(start >= 0 && end > start);
+  const source = themeSource.slice(start, end);
+  // 只允许两个判断条件：减少动效偏好 + API 可用性
+  assert.ok(source.includes("prefersReducedMotion()"));
+  assert.ok(source.includes('typeof document.startViewTransition === "function"'));
+  // 禁止再出现基于 DOM 规模的门控（曾导致内容多的页面静默无动画）
+  assert.ok(!/querySelectorAll\(["']\*["']\)/.test(source), "不应按元素数量决定是否播放动画");
+  assert.ok(!themeSource.includes("VT_ELEMENT_BUDGET"), "不应保留元素数量阈值常量");
 });
 
 test("两种主题的 CSS 变量都完整定义，覆盖全部语义色", () => {

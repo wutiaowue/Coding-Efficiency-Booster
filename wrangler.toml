@@ -1,0 +1,16 @@
+# Cloudflare Pages 部署配置
+#
+# 部署的是 docs/ 目录下的纯前端演示站：所有任务、补丁、验证与审查结果
+# 均由浏览器内存中的模拟数据生成，不连接真实仓库、DeepSeek 与 Docker。
+#
+# 部署方式二选一：
+#   1) 本地 CLI：npx wrangler pages deploy docs --project-name coding-efficiency-booster
+#   2) Git 集成：在 Cloudflare Dashboard 关联本仓库，构建输出目录填 docs
+
+name = "coding-efficiency-booster"
+pages_build_output_dir = "docs"
+compatibility_date = "2026-12-16"
+
+# 自定义域名：coding.zhproject.cc.cd
+# 该域名需先在 Cloudflare 托管（NS 已指向 anna/viddy.ns.cloudflare.com），
+# 部署后在 Pages 项目的 Custom domains 中添加，Cloudflare 会自动写入 CNAME。

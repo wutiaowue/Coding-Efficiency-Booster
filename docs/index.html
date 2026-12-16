@@ -1,11 +1,27 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="light dark" />
   <title>编码提效助手 · 在线演示</title>
-  <link rel="stylesheet" href="./styles.css?v=20261216-3" />
+  <script>
+    // 首屏主题预置：在样式表解析前定好主题，避免深浅切换闪白
+    (function () {
+      try {
+        var stored = localStorage.getItem("ca-theme");
+        var valid = stored === "light" || stored === "dark";
+        var theme = valid
+          ? stored
+          : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme);
+        document.documentElement.style.colorScheme = theme;
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "light");
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles.css?v=20261216-4" />
 </head>
 <body>
   <div class="app-shell">
@@ -39,11 +55,7 @@
         <div class="topbar-actions">
           <span class="chip demo-chip" title="静态演示：所有任务、补丁、验证与审查结果均由浏览器模拟生成">演示模式 · 模拟数据</span>
           <span class="chip stream" id="connState">实时连接待命</span>
-          <div class="theme-switch" id="themeSwitch" role="group" aria-label="主题">
-            <button type="button" data-theme-value="light">Light</button>
-            <button type="button" data-theme-value="dark">Dark</button>
-            <button type="button" data-theme-value="system">System</button>
-          </div>
+          <theme-toggle id="themeToggle" size="1" aria-label="切换深浅主题"></theme-toggle>
         </div>
       </header>
 

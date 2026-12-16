@@ -731,31 +731,23 @@ body.sidebar-resizing * {
   50% { opacity: 0.3; transform: scale(0.78); }
 }
 
-.theme-switch {
-  display: inline-flex;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  padding: 2px;
-  background: var(--surface-2);
+/* 日夜开关：组件内部样式在 theme.js 的 Shadow DOM 里，这里只控制外部占位 */
+theme-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  line-height: 0;
 }
-.theme-switch button {
-  border: 0;
-  background: transparent;
-  color: var(--faint);
-  font-family: var(--mono);
-  font-size: var(--text-xs);
-  padding: 5px 10px;
-  border-radius: var(--radius-pill);
-  cursor: pointer;
-  transition: color var(--transition), background-color var(--transition), box-shadow var(--transition);
+
+/* 主题切换的圆形扩散过渡：接管默认交叉淡入，改为单层裁切动画 */
+:root[data-theme-vt]::view-transition-old(root),
+:root[data-theme-vt]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
 }
-.theme-switch button:hover { color: var(--ink); }
-.theme-switch button.active {
-  background: var(--surface);
-  color: var(--accent);
-  font-weight: 700;
-  box-shadow: var(--shadow-1);
-}
+:root[data-theme-vt]::view-transition-group(root) { animation-duration: 0s; }
+:root[data-theme-vt]::view-transition-old(root) { z-index: 1; }
+:root[data-theme-vt]::view-transition-new(root) { z-index: 2; }
 
 .banner {
   margin: 14px 30px 0;
@@ -3188,7 +3180,6 @@ pre.code.small { max-height: 230px; font-size: var(--text-xs); }
 @media (max-width: 560px) {
   .brand-title { font-size: var(--text-base); }
   .brand-sub { display: none; }
-  .theme-switch button { padding: 5px 8px; }
   .chip { font-size: 10.5px; padding: 3px 8px; }
   .task-title { font-size: var(--text-base); }
   .status { font-size: 10.5px; }
@@ -3681,7 +3672,6 @@ body {
 .ai-close:active,
 .session-menu-trigger:active,
 .repo-refresh:active:not(:disabled),
-.theme-switch button:active,
 .nav-item:active,
 .ai-chip:active {
   transform: scale(var(--press-scale));
@@ -3910,7 +3900,6 @@ body {
   .ai-close:active,
   .session-menu-trigger:active,
   .repo-refresh:active:not(:disabled),
-  .theme-switch button:active,
   .nav-item:active,
   .ai-chip:active {
     transform: none !important;

@@ -340,7 +340,12 @@ function registerThemeToggle() {
 
 /** 启动：注册组件、应用首屏主题、绑定系统配色变化与点击切换 */
 export function initTheme() {
-  registerThemeToggle();
+  // 主题是增强能力，任何异常都不应中断调用方（app.js）的其余初始化
+  try {
+    registerThemeToggle();
+  } catch (error) {
+    console.error("主题开关注册失败，已降级为无开关模式", error);
+  }
 
   const stored = readStoredTheme(window.localStorage);
   applyThemeDom(resolveInitialTheme(stored, prefersDarkScheme()));

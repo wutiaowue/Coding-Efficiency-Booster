@@ -1,5 +1,5 @@
 ﻿import { api, ApiError, streamAiChat } from "./api.js?v=20261213-36";
-import { initTheme } from "./theme.js?v=20261216-01";
+import { initTheme } from "./theme.js?v=20261216-02";
 import { TaskStreamManager } from "./stream.js?v=20261213-21";
 import { RepoOverviewCard } from "./components/repo-overview-card.js?v=20261213-21";
 import { renderMarkdown } from "./utils/markdown.js?v=20261213-21";

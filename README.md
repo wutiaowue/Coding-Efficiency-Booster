@@ -17,6 +17,8 @@
 
 **在线演示**：<http://zhblog.cc.cd/Coding-Efficiency-Booster/>
 
+> 演示站为纯前端静态页面，数据在浏览器内存中模拟，不连接真实仓库与模型。另有 Cloudflare 部署入口 <https://coding.zhproject.cc.cd/>，内容相同。
+
 ---
 
 ## 目录
@@ -26,6 +28,7 @@
 - [快速开始](#快速开始)
 - [安装步骤](#安装步骤)
 - [配置说明](#配置说明)
+- [部署与分发](#部署与分发)
 - [使用说明](#使用说明)
 - [API 概览](#api-概览)
 - [项目结构](#项目结构)
@@ -240,6 +243,74 @@ APP_PORT=8010
 
 ---
 
+## 部署与分发
+
+项目提供三种形态：**源码运行**（完整功能）、**Docker 镜像**（完整功能，需挂载 Docker socket）、**静态演示站**（纯前端模拟数据）。
+
+### Docker 镜像
+
+镜像已发布到 GitHub Container Registry，每次推送 `v*` tag 由 [docker-publish.yml](./.github/workflows/docker-publish.yml) 自动构建并打上版本号与 `latest` 标签。
+
+```bash
+# 拉取
+docker pull ghcr.io/wutiaowue/coding-efficiency-booster:latest
+
+# 运行
+docker run -d --name coding-booster \
+  -p 8010:8010 \
+  -e DEEPSEEK_API_KEY=sk-xxx \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v $(pwd)/data:/app/backend/data \
+  ghcr.io/wutiaowue/coding-efficiency-booster:latest
+```
+
+访问 <http://127.0.0.1:8010>。
+
+> **必须挂载 `/var/run/docker.sock`**：代码修改任务的验证阶段要在宿主机 Docker 里启动测试容器，未挂载时验证阶段会失败；只读审查任务不依赖 Docker，不受影响。
+>
+> Windows（Docker Desktop）下该路径同样可用。若 PowerShell 对路径做了转义，改用 `-v //var/run/docker.sock://var/run/docker.sock`。
+
+数据持久化说明：
+
+| 挂载点 | 内容 |
+|---|---|
+| `/app/backend/data` | SQLite 数据库（会话、任务、日志、收藏、项目总结） |
+| `/app/backend/workspaces` | 任务工作目录，建议一并挂载 |
+
+镜像内置 `HEALTHCHECK`，每 30 秒探测 `GET /api/v1/health`。
+
+### 静态演示站
+
+`docs/` 目录是纯前端静态站，用 `docs/js/api.js` 与 `docs/js/demo-runtime.js` 在浏览器内存中模拟全部接口与任务事件，不访问真实仓库、模型与 Docker。可部署到任意静态托管。
+
+当前两个线上入口：
+
+| 托管平台 | 地址 | 部署方式 |
+|---|---|---|
+| GitHub Pages | <http://zhblog.cc.cd/Coding-Efficiency-Booster/> | 源设为 `main` 分支 `/docs` 目录，推送即自动构建 |
+| Cloudflare Workers | <https://coding.zhproject.cc.cd/> | `npx wrangler deploy`，配置见 [wrangler.toml](./wrangler.toml) |
+
+本地预览演示站（任意静态服务器即可）：
+
+```powershell
+python -m http.server 18080 --directory docs
+```
+
+> 演示站与真实服务的界面完全一致，但数据不持久化：刷新页面即重置为初始种子数据。
+
+### 发布版本
+
+发布流程：
+
+1. 推送 `v*` 形式的 tag（如 `v0.1.1`），[docker-publish.yml](./.github/workflows/docker-publish.yml) 自动构建镜像并推送 `0.1.1` / `0.1` / `latest` 三个标签。
+2. 在 GitHub 上基于该 tag 创建 Release，附上源码包与变更说明。
+
+当前版本：[v0.1.0](https://github.com/wutiaowue/Coding-Efficiency-Booster/releases/tag/v0.1.0)（含 `backend` / `frontend` / `demo-site` 三个源码包）。
+
+> `v0.1.0` 的 tag 打在引入 CI 工作流的同一个提交上，因此当时未触发镜像构建，ghcr 上仅有 `latest`。后续版本会正常生成版本号标签。
+
+---
+
 ## 使用说明
 
 ### 发起任务
@@ -296,11 +367,35 @@ APP_PORT=8010
 | `GET` | `/api/v1/system/status` | Docker / DeepSeek 环境预检 |
 | `GET` | `/api/v1/sessions` | 会话列表 |
 | `POST` | `/api/v1/sessions` | 新建会话 |
+| `GET` | `/api/v1/sessions/{id}` | 会话详情（含任务摘要） |
+| `PATCH` | `/api/v1/sessions/{id}` | 更新会话（置顶等） |
+| `DELETE` | `/api/v1/sessions/{id}` | 删除会话并清理工作目录 |
+| `PUT` | `/api/v1/sessions/{id}/draft` | 保存仓库 / 需求草稿 |
+| `GET` | `/api/v1/sessions/{id}/messages` | 工作台对话记录 |
+| `POST` | `/api/v1/sessions/{id}/messages` | 发送对话消息（自动路由任务类型） |
 | `POST` | `/api/v1/sessions/{id}/tasks` | 在会话内创建任务（需 `Idempotency-Key`） |
 | `GET` | `/api/v1/tasks/{id}` | 任务详情 |
 | `GET` | `/api/v1/tasks/{id}/events` | SSE 事件流 |
 | `POST` | `/api/v1/tasks/{id}/stop` | 停止任务 |
 | `POST` | `/api/v1/tasks/{id}/rerun` | 重跑任务 |
+| `GET` | `/api/v1/repos/overview` | 仓库概况 + 中文项目总结 |
+| `GET` | `/api/v1/repos/preview` | 推荐弹窗用的轻量预览 |
+| `GET` | `/api/v1/repos/summaries` | 历史总结列表 |
+| `PATCH` | `/api/v1/repos/summaries/{id}` | 置顶 / 取消置顶 |
+| `PATCH` | `/api/v1/repos/summaries/{id}/title` | 重命名历史记录 |
+| `DELETE` | `/api/v1/repos/summaries/{id}` | 删除历史记录 |
+| `GET` | `/api/v1/favorites` | 收藏列表 |
+| `POST` | `/api/v1/favorites` | 添加收藏 |
+| `DELETE` | `/api/v1/favorites/{id}` | 取消收藏 |
+| `GET` | `/api/v1/recommendations` | 基于历史任务的项目推荐 |
+| `GET` | `/api/v1/settings` | 读取运行限额 |
+| `PATCH` | `/api/v1/settings` | 更新运行限额 |
+| `POST` | `/api/v1/ai/chat/stream` | AI 对话（SSE 流式） |
+| `GET` | `/api/v1/ai/chat/history` | AI 对话历史 |
+| `GET` | `/api/v1/ai/conversations` | AI 会话列表 |
+| `POST` | `/api/v1/attachments` | 上传并解析附件 |
+| `GET` | `/api/v1/attachments/{id}` | 查询附件解析状态 |
+| `POST` | `/api/v1/speech/transcriptions` | 语音转写 |
 
 > 所有写接口强制要求 `Idempotency-Key` 请求头，重复提交返回同一结果。完整契约见 [`docs/design/03.API接口设计.md`](./docs/design/03.API接口设计.md) 与 [`docs/design/openapi.yaml`](./docs/design/openapi.yaml)。
 
@@ -320,7 +415,7 @@ APP_PORT=8010
 │   │   ├── services/       # Git、Docker、LLM、diff、多语言、检索、工作目录
 │   │   ├── sessions/       # 会话与任务状态
 │   │   ├── config.py       # 配置加载与校验
-│   │   └── main.py         # 应用入口
+│   │   └── main.py         # 应用入口（同时挂载 frontend 静态页）
 │   ├── tests/              # pytest 测试
 │   ├── pyproject.toml
 │   └── uv.lock
@@ -331,7 +426,12 @@ APP_PORT=8010
 │   └── tests/              # node:test 单元测试
 ├── docs/                   # 在线演示站 + PRD + 设计文档
 ├── prototype/              # 交互原型（仅参考，不参与运行）
-├── docker/                 # 辅助镜像定义
+├── docker/                 # 辅助镜像定义（Maven 依赖预热）
+├── .github/workflows/
+│   ├── docker-publish.yml  # 推送 v* tag 时构建镜像到 ghcr.io
+│   └── deploy-demo.yml     # docs/ 变更时部署演示站到 Cloudflare
+├── Dockerfile              # 后端 + 前端单进程镜像
+├── wrangler.toml           # Cloudflare Workers 静态资源配置
 ├── .env.example
 └── README.md
 ```
@@ -480,7 +580,28 @@ DeepSeek 思考模式偶发返回空 `content`。项目已默认关闭思考模�
 <details>
 <summary><b>能否部署到云端</b></summary>
 
-本项目的任务执行依赖本机 Docker 守护进程与本地 SQLite，无法直接运行在无 Docker 的 Serverless 平台。`docs/` 目录下的在线演示站是纯前端静态页面（模拟数据），可部署到任意静态托管。
+本项目的任务执行依赖本机 Docker 守护进程与本地 SQLite，无法直接运行在无 Docker 的 Serverless 平台。
+
+- **完整功能**：用 Docker 镜像跑在有 Docker 的服务器上，并挂载 `/var/run/docker.sock`（见 [部署与分发](#部署与分发)）。
+- **仅演示**：`docs/` 目录是纯前端静态站（模拟数据），可部署到任意静态托管。当前已上线 GitHub Pages 与 Cloudflare Workers 两个入口。
+</details>
+
+<details>
+<summary><b>Docker 镜像里任务在验证阶段失败</b></summary>
+
+镜像内没有 Docker 守护进程，必须把宿主机 socket 挂载进去：
+
+```bash
+-v /var/run/docker.sock:/var/run/docker.sock
+```
+
+未挂载时只读审查任务仍可正常执行，代码修改任务会在验证阶段报 Docker 不可用。
+</details>
+
+<details>
+<summary><b>演示站的数据为什么刷新就没了</b></summary>
+
+演示站用 `docs/js/demo-runtime.js` 在浏览器内存中模拟会话与任务，不写任何持久化存储。刷新页面即回到初始种子数据（1 个会话、2 个已完成任务）。真实服务的会话、任务与收藏写入 SQLite，刷新与重启后均保留。
 </details>
 
 ---

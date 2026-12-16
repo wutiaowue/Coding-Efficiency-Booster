@@ -20,6 +20,9 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # 未配置 CLOUDFLARE_API_TOKEN 时跳过，避免每次提交都产生失败记录。
+    # 配置好 Secrets 后此 job 会自动开始执行。
+    if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

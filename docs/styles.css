@@ -2852,8 +2852,23 @@ body.ai-panel-resizing * {
   width: 10px;
 }
 .file-item[open] summary::before { content: "−"; color: var(--accent); }
-.file-item .path { font-family: var(--mono); color: var(--ink); }
-.file-item .range { margin-left: auto; color: var(--faint); font-size: var(--text-xs); font-family: var(--mono); }
+.file-item .path {
+  font-family: var(--mono);
+  color: var(--ink);
+  /* 长路径在窄屏下省略，避免顶破卡片边界 */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-item .range {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: var(--text-xs);
+  font-family: var(--mono);
+  white-space: nowrap;
+}
 .file-item pre { margin: 0; }
 .file-item[open] pre.code { border-top: 1px solid var(--line); border-radius: 0; }
 
@@ -3468,7 +3483,8 @@ pre.code.small { max-height: 230px; font-size: var(--text-xs); }
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 260px;
+  max-width: min(260px, 100%);
+  min-width: 0;
   padding: 4px 24px 4px 5px;
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-xs);

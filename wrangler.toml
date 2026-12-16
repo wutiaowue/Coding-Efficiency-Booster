@@ -1,16 +1,24 @@
-# Cloudflare Pages 部署配置
+# Cloudflare Workers 部署配置（Static Assets）
 #
-# 部署的是 docs/ 目录下的纯前端演示站：所有任务、补丁、验证与审查结果
+# 部署内容是 docs/ 目录下的纯前端演示站：所有任务、补丁、验证与审查结果
 # 均由浏览器内存中的模拟数据生成，不连接真实仓库、DeepSeek 与 Docker。
 #
-# 部署方式二选一：
-#   1) 本地 CLI：npx wrangler pages deploy docs --project-name coding-efficiency-booster
-#   2) Git 集成：在 Cloudflare Dashboard 关联本仓库，构建输出目录填 docs
+# 部署命令：
+#   npx wrangler deploy
+#
+# 自定义域名 coding.zhproject.cc.cd 通过 routes 绑定；
+# 该域名已在 Cloudflare 托管（NS: anna/viddy.ns.cloudflare.com）。
 
 name = "coding-efficiency-booster"
-pages_build_output_dir = "docs"
 compatibility_date = "2026-12-16"
 
-# 自定义域名：coding.zhproject.cc.cd
-# 该域名需先在 Cloudflare 托管（NS 已指向 anna/viddy.ns.cloudflare.com），
-# 部署后在 Pages 项目的 Custom domains 中添加，Cloudflare 会自动写入 CNAME。
+# 静态资源目录：Worker 不做任何计算，只按路径返回 docs 下的文件
+[assets]
+directory = "./docs"
+# 未命中静态文件时回落到 index.html，保证单页路由可访问
+not_found_handling = "single-page-application"
+
+# 自定义域名绑定
+[[routes]]
+pattern = "coding.zhproject.cc.cd"
+custom_domain = true

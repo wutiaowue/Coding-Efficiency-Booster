@@ -173,6 +173,59 @@ const aiHistory = new Map();
 const sessionMessages = new Map();
 const attachments = new Map();
 
+/**
+ * 种子会话的对话记录：与 demo-runtime.js 的 seed 任务一一对应，
+ * 否则进入工作台时左侧有历史任务、右侧却只剩欢迎空态。
+ */
+function seedSessionMessages() {
+  const sessionId = "sess_demo";
+  const rows = [
+    {
+      role: "user",
+      kind: "user_task",
+      content:
+        "新增一个公开函数 signature_matches(a, b)，使用 hmac.compare_digest 实现常量时间比较，并在 tests 中补充覆盖相等与不相等场景的单元测试。",
+      created_at: "2026-12-15T15:12:00Z",
+    },
+    {
+      role: "assistant",
+      kind: "assistant_task",
+      task_id: "task_demo_modify",
+      task_type: "code_change",
+      status: "done",
+      content: "已按需求完成改动：新增 signature_matches 并补充单元测试，容器验证通过。",
+      created_at: "2026-12-15T15:13:05Z",
+    },
+    {
+      role: "user",
+      kind: "user_task",
+      content:
+        "请只审查 itsdangerous 的签名校验实现，指出可能的安全问题并给出改进建议，不要修改任何代码。",
+      created_at: "2026-12-15T15:18:00Z",
+    },
+    {
+      role: "assistant",
+      kind: "assistant_task",
+      task_id: "task_demo_readonly",
+      task_type: "read_only",
+      status: "done",
+      content: "只读审查已完成，共给出 6 条风险点，未修改任何代码。",
+      created_at: "2026-12-15T15:18:42Z",
+    },
+  ];
+  sessionMessages.set(
+    sessionId,
+    rows.map((row, index) => ({
+      id: `msg_demo_${index + 1}`,
+      session_id: sessionId,
+      attachments: [],
+      ...row,
+    })),
+  );
+}
+
+seedSessionMessages();
+
 /* ---------------- 演示用仓库概况 ---------------- */
 
 /** 演示仓库档案：按仓库名给出不同的简介与指标，避免所有仓库显示同一份数据 */

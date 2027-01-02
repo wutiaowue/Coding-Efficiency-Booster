@@ -257,14 +257,14 @@ docker pull ghcr.io/wutiaowue/coding-efficiency-booster:latest
 
 # 运行
 docker run -d --name coding-booster \
-  -p 8010:8010 \
+  -p 127.0.0.1:8010:8010 \
   -e DEEPSEEK_API_KEY=sk-xxx \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v $(pwd)/data:/app/backend/data \
   ghcr.io/wutiaowue/coding-efficiency-booster:latest
 ```
 
-访问 <http://127.0.0.1:8010>。
+访问 <http://127.0.0.1:8010>。本项目暂无账号体系，Docker 端口应绑定宿主机回环地址，不应对外暴露；Docker Engine 28.0.0 之前的版本存在[同一二层网络中的其他设备仍可能访问该端口的问题](https://docs.docker.com/engine/network/port-publishing/)，建议升级 Docker 或配置防火墙。
 
 > **必须挂载 `/var/run/docker.sock`**：代码修改任务的验证阶段要在宿主机 Docker 里启动测试容器，未挂载时验证阶段会失败；只读审查任务不依赖 Docker，不受影响。
 >
